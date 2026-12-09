@@ -1,0 +1,202 @@
+/* File reading (GPX, KML, KMZ, Garmin GDB) and data export (KML, KMZ, Shapefile). */
+(function (root) {
+  'use strict';
+  const Geo = root.Geo, Zip = () => root.JSZip;
+  const ok = p => Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180;
+  const closedLine = p => p.length > 3 && p[0][0] === p[p.length - 1][0] && p[0][1] === p[p.length - 1][1];
+  const all = (el, tag) => [...el.getElementsByTagNameNS('*', tag)];
+  const child = (el, tag) => [...el.children].find(c => c.localName === tag);
+  const text = (el, tag) => { const c = child(el, tag); return c ? c.textContent.trim() : ''; };
+
+  function xml(str) {
+    str = str.replace(/^﻿/, '').trim();
+    const parse = s => { const d = new DOMParser().parseFromString(s, 'application/xml'); return d.getElementsByTagName('parsererror').length ? null : d; };
+    // Some devices write prefixes they never declare. Retry without prefixes.
+    const d = parse(str) || parse(str.replace(/<(\/?)[\w.-]+:([\w.-]+)/g, '<$1$2').replace(/\s[\w.-]+:[\w.-]+\s*=\s*("[^"]*"|'[^']*')/g, ''));
+    if (!d) throw new Error('The file is damaged or is not valid XML.');
+    return d;
+  }
+  function decode(buf) {
+    const b = new Uint8Array(buf);
+    if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b);
+    if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder('utf-16be').decode(b);
+    const m = /^[^>]*encoding=["']([\w-]+)["']/.exec(new TextDecoder('latin1').decode(b.subarray(0, 200)));
+    try { return new TextDecoder(m ? m[1] : 'utf-8').decode(b); } catch (e) { return new TextDecoder().decode(b); }
+  }
+  /* One source track holding several segments: one path if merging, else one each */
+  function segs(out, name, list, merge) {
+    list = list.map(s => s.filter(ok)).filter(s => s.length > 1);
+    if (merge && list.length > 1) list = [[].concat(...list)];
+    list.forEach((pts, i) => out.tracks.push({ name: list.length > 1 ? `${name} (${i + 1})` : name, pts, holes: [], closed: closedLine(pts) }));
+  }
+
+  function gpx(doc, merge) {
+    const out = { tracks: [], points: [] };
+    const pt = e => [parseFloat(e.getAttribute('lat')), parseFloat(e.getAttribute('lon'))];
+    all(doc, 'wpt').forEach((w, i) => { const p = pt(w); if (ok(p)) out.points.push({ name: text(w, 'name') || `Point ${i + 1}`, p }); });
+    all(doc, 'trk').forEach((t, i) => segs(out, text(t, 'name') || `Track ${i + 1}`, all(t, 'trkseg').map(s => all(s, 'trkpt').map(pt)), merge));
+    all(doc, 'rte').forEach((t, i) => segs(out, text(t, 'name') || `Route ${i + 1}`, [all(t, 'rtept').map(pt)], merge));
+    return out;
+  }
+
+  function kml(doc, merge) {
+    const out = { tracks: [], points: [] };
+    const coords = el => { const c = all(el, 'coordinates')[0]; return c ? c.textContent.trim().replace(/\s*,\s*/g, ',').split(/\s+/).map(s => { const v = s.split(','); return [parseFloat(v[1]), parseFloat(v[0])]; }).filter(ok) : []; };
+    all(doc, 'Placemark').forEach((pm, i) => {
+      const name = text(pm, 'name') || `Placemark ${i + 1}`, polys = all(pm, 'Polygon');
+      polys.forEach((g, j) => {
+        const o = all(g, 'outerBoundaryIs')[0], pts = o ? Geo.ring(coords(o)) : [];
+        if (pts.length > 2) out.tracks.push({ name: polys.length > 1 ? `${name} (${j + 1})` : name, pts, closed: true, holes: all(g, 'innerBoundaryIs').flatMap(h => all(h, 'LinearRing')).map(h => Geo.ring(coords(h))).filter(h => h.length > 2) });
+      });
+      all(pm, 'LinearRing').filter(r => !/BoundaryIs$/.test(r.parentNode.localName)).forEach(r => { const pts = Geo.ring(coords(r)); if (pts.length > 2) out.tracks.push({ name, pts, holes: [], closed: true }); });
+      const gx = all(pm, 'Track').map(t => all(t, 'coord').map(c => { const v = c.textContent.trim().split(/\s+/); return [parseFloat(v[1]), parseFloat(v[0])]; }));
+      segs(out, name, all(pm, 'LineString').map(coords).concat(gx), merge);
+      all(pm, 'Point').forEach(g => { const p = coords(g)[0]; if (p) out.points.push({ name, p }); });
+    });
+    return out;
+  }
+
+  /* Garmin MapSource / BaseCamp database: length-prefixed records after a signature. */
+  function gdb(buf, merge) {
+    const b = new Uint8Array(buf), v = new DataView(buf), out = { tracks: [], points: [] };
+    if (String.fromCharCode(...b.subarray(0, 5)) !== 'MsRcf') throw new Error('This is not a Garmin GDB file. Esri geodatabases also use .gdb and are not supported.');
+    let o = 6, ver = 0;
+    const cstr = q => { let e = q; while (e < b.length && b[e]) e++; return [b.subarray(q, e), e + 1]; };
+    const str = a => new TextDecoder(ver >= 3 ? 'utf-8' : 'windows-1252').decode(a);
+    const deg = q => v.getInt32(q, true) * (180 / 2147483648);
+    while (o + 5 <= b.length) {
+      const len = v.getInt32(o, true), type = String.fromCharCode(b[o + 4]), q0 = o + 5, end = q0 + len;
+      if (len < 0 || end > b.length) break;
+      try {
+        if (type === 'D') ver = b[q0] - 107 + 1; // 'k' = 1, 'l' = 2, 'm' = 3
+        else if (type === 'W') {
+          let [nm, q] = cstr(q0); const cls = v.getInt32(q, true); q = cstr(q + 4)[1] + 22;
+          const p = [deg(q), deg(q + 4)];
+          if (cls < 8 && ok(p)) out.points.push({ name: str(nm) || 'Point', p }); // 8 and up are hidden route shaping points
+        } else if (type === 'T') {
+          let [nm, q] = cstr(q0); q += 5; // display flag, colour
+          const n = v.getInt32(q, true), pts = []; q += 4;
+          for (let i = 0; i < n && q < end; i++) {
+            pts.push([deg(q), deg(q + 4)]); q += 8;
+            if (b[q++] === 1) q += 8; // altitude
+            if (b[q++] === 1) q += 4; // time
+            if (b[q++] === 1) q += 8; // depth
+            if (ver >= 2 && b[q++] === 1) q += 8; // temperature
+          }
+          segs(out, str(nm) || 'Track', [pts], merge);
+        }
+      } catch (e) { /* skip a damaged record, keep the rest */ }
+      o = end;
+      if (type === 'A') o = cstr(o)[1]; // "MapSource" label follows the application record
+    }
+    return out;
+  }
+
+  async function read(name, buf, merge) {
+    const ext = name.split('.').pop().toLowerCase(), b = new Uint8Array(buf);
+    let r;
+    if (b[0] === 0x4d && b[1] === 0x73 && b[2] === 0x52 || ext === 'gdb') r = gdb(buf, merge);
+    else if (b[0] === 0x50 && b[1] === 0x4b) {
+      let z; try { z = await Zip().loadAsync(buf); } catch (e) { throw new Error('The KMZ file is damaged and cannot be opened.'); }
+      const f = Object.values(z.files).filter(f => !f.dir && /\.kml$/i.test(f.name));
+      if (!f.length) throw new Error('There is no KML inside this archive.');
+      r = { tracks: [], points: [] };
+      const main = f.find(x => /^doc\.kml$/i.test(x.name));
+      for (const x of main ? [main] : f) { const k = kml(xml(decode(await x.async('arraybuffer'))), merge); r.tracks.push(...k.tracks); r.points.push(...k.points); }
+    } else {
+      if (!/^(gpx|kml|xml)$/.test(ext) && b[0] !== 0x3c && b[0] !== 0xef) throw new Error('Use a GPX, KML, KMZ or Garmin GDB file.');
+      const d = xml(decode(buf)), tag = d.documentElement.localName.toLowerCase();
+      if (tag !== 'gpx' && !all(d, 'Placemark').length && tag !== 'kml') throw new Error('Use a GPX, KML, KMZ or Garmin GDB file.');
+      r = tag === 'gpx' ? gpx(d, merge) : kml(d, merge);
+    }
+    if (!r.tracks.length && !r.points.length) throw new Error('No tracks, boundaries or points were found in it.');
+    return r;
+  }
+
+  const esc = s => String(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+  function toKML(title, tracks, points) {
+    const c = p => `${+p[1].toFixed(8)},${+p[0].toFixed(8)},0`, rg = r => `<LinearRing><coordinates>${r.concat([r[0]]).map(c).join(' ')}</coordinates></LinearRing>`;
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${esc(title)}</name>
+<Style id="b"><LineStyle><color>ff6a00d6</color><width>3</width></LineStyle><PolyStyle><color>336a00d6</color></PolyStyle></Style>
+<Style id="o"><LineStyle><color>ff00d4ff</color><width>3</width></LineStyle></Style>
+${tracks.map(t => `<Placemark><name>${esc(t.name)}</name><styleUrl>#${t.closed ? 'b' : 'o'}</styleUrl>${t.closed
+      ? `<Polygon><tessellate>1</tessellate><outerBoundaryIs>${rg(Geo.ring(t.pts))}</outerBoundaryIs>${(t.holes || []).map(h => `<innerBoundaryIs>${rg(h)}</innerBoundaryIs>`).join('')}</Polygon>`
+      : `<LineString><tessellate>1</tessellate><coordinates>${t.pts.map(c).join(' ')}</coordinates></LineString>`}</Placemark>`).join('\n')}
+${points.map(w => `<Placemark><name>${esc(w.name)}</name><Point><coordinates>${c(w.p)}</coordinates></Point></Placemark>`).join('\n')}
+</Document></kml>`;
+  }
+  const toKMZ = (title, t, p) => { const z = new (Zip())(); z.file('doc.kml', toKML(title, t, p)); return z.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }); };
+
+  const PRJ = 'GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]]';
+  function clip(s, n) { const e = new TextEncoder(); let u = e.encode(s); while (u.length > n) { s = [...s].slice(0, -1).join(''); u = e.encode(s); } return u; }
+  function dbf(fields, rows) {
+    const rl = 1 + fields.reduce((a, f) => a + f[2], 0), hl = 33 + 32 * fields.length, b = new Uint8Array(hl + rl * rows.length + 1).fill(32), v = new DataView(b.buffer), d = new Date();
+    b.fill(0, 0, hl); b[0] = 3; b[1] = d.getFullYear() - 1900; b[2] = d.getMonth() + 1; b[3] = d.getDate();
+    v.setUint32(4, rows.length, true); v.setUint16(8, hl, true); v.setUint16(10, rl, true);
+    fields.forEach((f, i) => { const o = 32 + 32 * i; b.set(clip(f[0], 10), o); b[o + 11] = f[1].charCodeAt(0); b[o + 16] = f[2]; b[o + 17] = f[3]; });
+    b[hl - 1] = 13;
+    rows.forEach((r, i) => { let o = hl + rl * i + 1; fields.forEach((f, j) => { const s = f[1] === 'N' ? r[j].toFixed(f[3]).padStart(f[2]) : r[j]; b.set(clip(s, f[2]), o); o += f[2]; }); });
+    b[b.length - 1] = 26;
+    return b;
+  }
+  /* shapes: type 1 -> [lat,lon]; types 3 and 5 -> list of parts */
+  function shp(type, shapes) {
+    const size = shapes.map(s => type === 1 ? 20 : 44 + 4 * s.length + 16 * s.reduce((a, p) => a + p.length, 0));
+    const main = new DataView(new ArrayBuffer(100 + size.reduce((a, s) => a + s + 8, 0))), idx = new DataView(new ArrayBuffer(100 + 8 * shapes.length));
+    const B = Geo.bounds(type === 1 ? [shapes] : shapes.flat()), box = (v, o, q) => [q.w, q.s, q.e, q.n].forEach((x, i) => v.setFloat64(o + 8 * i, x, true));
+    for (const v of [main, idx]) { v.setInt32(0, 9994); v.setInt32(24, v.byteLength / 2); v.setInt32(28, 1000, true); v.setInt32(32, type, true); box(v, 36, B); }
+    let o = 100;
+    shapes.forEach((s, i) => {
+      idx.setInt32(100 + 8 * i, o / 2); idx.setInt32(104 + 8 * i, size[i] / 2);
+      main.setInt32(o, i + 1); main.setInt32(o + 4, size[i] / 2); o += 8; main.setInt32(o, type, true);
+      if (type === 1) { main.setFloat64(o + 4, s[1], true); main.setFloat64(o + 12, s[0], true); }
+      else {
+        box(main, o + 4, Geo.bounds(s)); main.setInt32(o + 36, s.length, true); main.setInt32(o + 40, s.reduce((a, p) => a + p.length, 0), true);
+        let k = 0, q = o + 44 + 4 * s.length;
+        s.forEach((p, j) => { main.setInt32(o + 44 + 4 * j, k, true); k += p.length; for (const c of p) { main.setFloat64(q, c[1], true); main.setFloat64(q + 8, c[0], true); q += 16; } });
+      }
+      o += size[i];
+    });
+    return [new Uint8Array(main.buffer), new Uint8Array(idx.buffer)];
+  }
+  /* Esri polygons: outer ring clockwise, enclaves anticlockwise, first point repeated */
+  function wind(r, cw) {
+    let a = 0; for (let i = 0; i < r.length; i++) { const p = r[i], q = r[(i + 1) % r.length]; a += (p[1] - r[0][1]) * (q[0] - r[0][0]) - (q[1] - r[0][1]) * (p[0] - r[0][0]); }
+    const s = (a < 0) === cw ? r.slice() : r.slice().reverse(); s.push(s[0]); return s;
+  }
+  function toSHP(title, tracks, points, method) {
+    const z = new (Zip())(), name = ['NAME', 'C', 120, 0];
+    const add = (suffix, type, shapes, fields, rows) => {
+      if (!shapes.length) return;
+      const [a, b] = shp(type, shapes), f = `${title} ${suffix}`;
+      z.file(f + '.shp', a); z.file(f + '.shx', b); z.file(f + '.dbf', dbf(fields, rows)); z.file(f + '.prj', PRJ); z.file(f + '.cpg', 'UTF-8');
+    };
+    const pg = tracks.filter(t => t.closed), ln = tracks.filter(t => !t.closed), m = t => Geo.measureTrack(t, t.closed, method);
+    add('boundaries', 5, pg.map(t => [wind(Geo.ring(t.pts), true), ...(t.holes || []).map(h => wind(h, false))]), [name, ['AREA_HA', 'N', 18, 4], ['PERIM_M', 'N', 18, 2]], pg.map(t => [t.name, m(t).area / 1e4, m(t).len]));
+    add('paths', 3, ln.map(t => [t.pts]), [name, ['LENGTH_M', 'N', 18, 2]], ln.map(t => [t.name, m(t).len]));
+    add('points', 1, points.map(w => w.p), [name], points.map(w => [w.name]));
+    return z.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+  }
+
+  /* A one-page A4 PDF around a JPEG. Drawing the sheet as an image keeps Malayalam
+     and other scripts correct without embedding fonts. */
+  function toPDF(jpeg, w, h, landscape, title) {
+    const e = new TextEncoder(), parts = [], at = []; let len = 0;
+    const put = x => { const u = typeof x === 'string' ? e.encode(x) : x; parts.push(u); len += u.length; };
+    const obj = (i, f) => { at[i] = len; put(`${i} 0 obj\n`); f(); put('\nendobj\n'); };
+    const [W, H] = landscape ? [841.89, 595.28] : [595.28, 841.89], c = `q ${W} 0 0 ${H} 0 0 cm /I Do Q`;
+    const hex = 'FEFF' + [...Array(title.length).keys()].map(i => title.charCodeAt(i).toString(16).padStart(4, '0')).join('');
+    put('%PDF-1.4\n');
+    obj(1, () => put('<</Type/Catalog/Pages 2 0 R>>'));
+    obj(2, () => put('<</Type/Pages/Kids[3 0 R]/Count 1>>'));
+    obj(3, () => put(`<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${W} ${H}]/Contents 4 0 R/Resources<</XObject<</I 5 0 R>>>>>>`));
+    obj(4, () => put(`<</Length ${c.length}>>stream\n${c}\nendstream`));
+    obj(5, () => { put(`<</Type/XObject/Subtype/Image/Width ${w}/Height ${h}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${jpeg.length}>>stream\n`); put(jpeg); put('\nendstream'); });
+    obj(6, () => put(`<</Title<${hex}>/Creator(GPS Area Viewer)>>`));
+    const x = len;
+    put(`xref\n0 7\n0000000000 65535 f \n${[1, 2, 3, 4, 5, 6].map(i => String(at[i]).padStart(10, '0') + ' 00000 n \n').join('')}trailer<</Size 7/Root 1 0 R/Info 6 0 R>>\nstartxref\n${x}\n%%EOF`);
+    const out = new Uint8Array(len); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; }
+    return out;
+  }
+  root.IO = { read, gdb, toKML, toKMZ, toSHP, toPDF };
+})(typeof window !== 'undefined' ? window : globalThis);

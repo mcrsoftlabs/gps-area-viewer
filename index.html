@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>GPS Area Viewer</title>
+<meta name="description" content="View GPS tracks and boundaries, measure land area and distance, and make maps for field use.">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="theme-color" content="#ffffff">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="app.css">
+<script>try{var t=localStorage.getItem('gav-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-undo" viewBox="0 0 24 24"><path d="M8 5 4 9l4 4M4 9h10a6 6 0 0 1 0 12H9"/></symbol>
+<symbol id="i-auto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.500 8.500 0 0 0 0-17z" fill="currentColor"/></symbol>
+<symbol id="i-light" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.500v2.500M12 19v2.500M2.500 12H5M19 12h2.500M5.300 5.300 7 7M17 17l1.700 1.700M18.700 5.300 17 7M7 17l-1.700 1.700"/></symbol>
+<symbol id="i-dark" viewBox="0 0 24 24"><path d="M20 14.500A8.500 8.500 0 0 1 9.500 4 8.500 8.500 0 1 0 20 14.500z"/></symbol>
+<symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="M12 11v5.500M12 7.500v.1"/></symbol>
+<symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
+<symbol id="i-me" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="1.500" fill="currentColor"/><path d="M12 2.500V6M12 18v3.500M2.500 12H6M18 12h3.500"/></symbol>
+<symbol id="i-tracks" viewBox="0 0 24 24"><path d="M5 17 8 6l8 2 3 8-7 3z"/><circle cx="8" cy="6" r="1.700" fill="currentColor"/><circle cx="19" cy="16" r="1.700" fill="currentColor"/></symbol>
+<symbol id="i-measure" viewBox="0 0 24 24"><path d="m3 15.500 12.500-12.500L21 8.500 8.500 21zM7 11.500l2 2M10 8.500l3 3M13 5.500l2 2"/></symbol>
+<symbol id="i-points" viewBox="0 0 24 24"><path d="M12 21s-6.500-6-6.500-11a6.500 6.500 0 0 1 13 0c0 5-6.500 11-6.500 11z"/><circle cx="12" cy="10" r="2.200"/></symbol>
+<symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V3.500M7.500 8 12 3.500 16.500 8M4.500 14v6.500h15V14"/></symbol>
+<symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9.500 6 6 6-6"/></symbol>
+</defs></svg>
+
+<header>
+  <h1>GPS Area Viewer</h1>
+  <button class="ico" id="undo" aria-label="Undo" title="Undo" disabled><svg><use href="#i-undo"/></svg></button>
+  <button class="ico" id="theme"><svg><use href="#i-auto"/></svg></button>
+  <button class="ico" id="about" aria-label="About" title="About"><svg><use href="#i-info"/></svg></button>
+  <button class="main" id="import">Import</button>
+  <input type="file" id="file" multiple hidden>
+</header>
+
+<main id="frame">
+  <canvas id="neat" aria-hidden="true"></canvas>
+  <div id="map" aria-label="Map"></div>
+  <div class="layers" role="group" aria-label="Map style">
+    <button data-layer="sat">Satellite</button><button data-layer="osm">Streets</button><button data-layer="topo">Terrain</button>
+  </div>
+  <p id="tilemsg" hidden>The map background isn’t loading. Your tracks and measurements still work.</p>
+  <section id="empty">
+    <h2>Open a GPS file to measure it</h2>
+    <p>GPX, KML, KMZ or Garmin GDB. Files stay on this device.</p>
+    <div class="row"><button class="main" id="import2">Import a file</button><button class="btn" id="sample">Try sample data</button></div>
+  </section>
+</main>
+
+<aside id="panel">
+  <button id="grip" aria-label="Show or hide panel" aria-expanded="true"><i></i></button>
+  <section id="read" aria-live="polite">
+    <div class="fig area"><label for="ua">Area</label><div><output id="area">0</output><span class="sel"><select id="ua" aria-label="Area unit"></select></span></div></div>
+    <div class="fig"><label for="ud" id="plabel">Perimeter</label><div><output id="perim">0</output><span class="sel"><select id="ud" aria-label="Distance unit"></select></span></div></div>
+    <p id="status"></p>
+  </section>
+  <nav role="tablist" aria-label="Tools">
+    <button role="tab" id="t-tracks" aria-controls="p-tracks"><svg><use href="#i-tracks"/></svg>Tracks</button>
+    <button role="tab" id="t-measure" aria-controls="p-measure"><svg><use href="#i-measure"/></svg>Measure</button>
+    <button role="tab" id="t-points" aria-controls="p-points"><svg><use href="#i-points"/></svg>Points</button>
+    <button role="tab" id="t-export" aria-controls="p-export"><svg><use href="#i-export"/></svg>Export</button>
+  </nav>
+  <div id="body">
+    <section role="tabpanel" id="p-tracks" aria-labelledby="t-tracks">
+      <div id="tracks"></div>
+      <div class="row" id="trackbar"><button class="btn" id="all">Select none</button><button class="btn danger" id="rmsel">Remove selected</button></div>
+      <div class="tool">
+        <h2>Auto join tracks to polygon</h2>
+        <p>Connects track ends that have exactly one match. Unclear ends stay open.</p>
+        <label class="line" for="tol"><span>Gap tolerance</span><span class="num"><input id="tol" inputmode="decimal" autocomplete="off"> m</span></label>
+        <label class="line"><span>Reject boundaries that cross themselves</span><input type="checkbox" class="sw" id="validate"></label>
+        <button class="main wide" id="join">Join selected tracks</button>
+      </div>
+      <label class="line"><span>Merge segments on import<small>Applies to the next file you open</small></span><input type="checkbox" class="sw" id="merge"></label>
+    </section>
+    <section role="tabpanel" id="p-measure" aria-labelledby="t-measure" hidden>
+      <fieldset id="methods"><legend>Calculation method</legend></fieldset>
+      <label class="line"><span>Calculate open paths as closed areas<small>Adds a straight closing line, shown dashed. Paths the join tool left open are never closed.</small></span><input type="checkbox" class="sw" id="close"></label>
+      <p class="note">GPS measurements suit mapping and preliminary assessment. They don’t replace a certified boundary survey.</p>
+    </section>
+    <section role="tabpanel" id="p-points" aria-labelledby="t-points" hidden>
+      <form id="coord" autocomplete="off">
+        <h2>Find or add a GPS point</h2>
+        <div class="dms" data-axis="lat"><span>Latitude</span><label><input inputmode="numeric" aria-label="Latitude degrees" placeholder="8">°</label><label><input inputmode="numeric" aria-label="Latitude minutes" placeholder="37">′</label><label><input inputmode="decimal" aria-label="Latitude seconds" placeholder="07.0">″</label><button type="button" class="hem" aria-label="Hemisphere: north">N</button></div>
+        <div class="dms" data-axis="lon"><span>Longitude</span><label><input inputmode="numeric" aria-label="Longitude degrees" placeholder="77">°</label><label><input inputmode="numeric" aria-label="Longitude minutes" placeholder="05">′</label><label><input inputmode="decimal" aria-label="Longitude seconds" placeholder="55.7">″</label><button type="button" class="hem" aria-label="Hemisphere: east">E</button></div>
+        <p class="hint" id="cmsg">You can paste a full coordinate into any box.</p>
+        <input id="pname" class="text" placeholder="Point name" aria-label="Point name">
+        <div class="row"><button class="main" id="addpt">Add point</button><button type="button" class="btn" id="find">Find on map</button><button type="button" class="btn" id="here">Use my location</button></div>
+      </form>
+      <label class="line"><span>Show point names on map</span><input type="checkbox" class="sw" id="names"></label>
+      <div id="points"></div>
+      <div class="row"><button class="btn" id="ring">Make a boundary from these points</button></div>
+    </section>
+    <section role="tabpanel" id="p-export" aria-labelledby="t-export" hidden>
+      <label class="stack" for="title">File name and map heading<input id="title" class="text" autocomplete="off"></label>
+      <div id="formats"></div>
+      <p class="note">Exports include selected tracks and all points. Open paths are exported as lines.</p>
+      <div class="row"><a class="btn" id="earth" target="_blank" rel="noopener">Open location in Google Earth</a><button class="btn danger" id="clear">Clear everything</button></div>
+    </section>
+  </div>
+</aside>
+
+<div id="toast" role="status"><span></span><button hidden>Undo</button></div>
+<div id="drop" hidden>Drop to import</div>
+<dialog id="dlg" aria-labelledby="dlgt">
+  <h2 id="dlgt">GPS Area Viewer</h2>
+  <p>Web edition, based on desktop version 2.6.<br>Designed and developed by Mithun C Nair (MCR).</p>
+  <p>Files are read on this device and are never uploaded. Map backgrounds are loaded from Esri, OpenStreetMap and OpenTopoMap, so they need a connection.</p>
+  <p>Results depend on the GPS data and the calculation method. Verify them through the proper survey process before any official or legal use.</p>
+  <p class="hint">Uses Leaflet, GeographicLib, JSZip and the Archivo typeface.</p>
+  <form method="dialog"><button class="main">Close</button></form>
+</dialog>
+
+<script src="vendor/leaflet/leaflet.js"></script>
+<script src="vendor/geographiclib.js"></script>
+<script src="vendor/jszip.js"></script>
+<script src="js/geo.js"></script>
+<script src="js/io.js"></script>
+<script src="js/sheet.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

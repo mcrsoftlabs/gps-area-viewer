@@ -1,0 +1,314 @@
+(function () {
+  'use strict';
+  const G = window.Geo, $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+  const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e; };
+  const icon = id => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), u = document.createElementNS('http://www.w3.org/2000/svg', 'use'); u.setAttribute('href', '#i-' + id); s.append(u); return s; };
+  const small = matchMedia('(max-width:820px) and (min-height:481px),(max-width:559px)');
+  const local = location.protocol === 'file:';
+
+  /* ---------- State ---------- */
+  const S = { tracks: [], points: [], title: '', view: null, set: { method: 'geodesic', ua: 'ha', ud: 'km', tol: 20, validate: true, merge: true, close: false, names: true, layer: 'sat', tab: 'tracks' } };
+  const past = []; let seq = 1, openRow = null, saveFailed = false;
+  try { const o = JSON.parse(localStorage.getItem('gav-work') || 'null'); if (o && Array.isArray(o.tracks) && Array.isArray(o.points)) { Object.assign(S, o, { set: { ...S.set, ...o.set } }); seq = 1 + Math.max(0, ...S.tracks.concat(S.points).map(t => t.id || 0)); } } catch (e) { /* start fresh */ }
+  let timer; const save = () => { clearTimeout(timer); timer = setTimeout(saveNow, 300); };
+  function saveNow() {
+    try { localStorage.setItem('gav-work', JSON.stringify({ ...S, tracks: S.tracks.map(t => ({ ...t, pts: t.pts.map(p => [+p[0].toFixed(8), +p[1].toFixed(8)]) })) })); saveFailed = false; }
+    catch (e) { if (!saveFailed) toast('This work is too large to keep after you close the page. Export it before you leave.'); saveFailed = true; }
+  }
+  addEventListener('pagehide', saveNow);
+  const snap = () => { past.push({ tracks: S.tracks, points: S.points, title: S.title }); if (past.length > 30) past.shift(); };
+  function undo() { const p = past.pop(); if (p) { Object.assign(S, p); render(); toast('Undone'); } }
+
+  let tt; function toast(msg, canUndo) {
+    const t = $('#toast'); t.firstElementChild.textContent = msg; t.lastElementChild.hidden = !canUndo; t.classList.add('on');
+    clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), canUndo || msg.length > 60 ? 7000 : 3500);
+  }
+  $('#toast button').onclick = () => { undo(); };
+
+  /* ---------- Measuring ---------- */
+  const cache = new WeakMap(), virtual = t => S.set.close && !t.closed && !t.held && t.pts.length > 2, shut = t => t.closed || virtual(t);
+  function m(t) {
+    const k = S.set.method + shut(t); let c = cache.get(t); if (!c) cache.set(t, c = {});
+    return c[k] || (c[k] = G.measureTrack(t, shut(t), S.set.method));
+  }
+  function crosses(t) { let c = cache.get(t); if (!c) cache.set(t, c = {}); return 'x' in c ? c.x : (c.x = G.selfIntersects(t.pts)); }
+  const fmt = (v, [, u, k]) => { v /= k; const d = /ft|^m$|m²|cents/.test(u) ? (v < 1000 ? 1 : 0) : u === 'km²' ? 4 : 3; return v.toLocaleString('en-IN', { minimumFractionDigits: v ? Math.min(d, v >= 1000 ? 2 : d) : 0, maximumFractionDigits: v >= 1000 ? Math.min(d, 2) : d }); };
+  const fa = v => `${fmt(v, G.AREA[S.set.ua])} ${G.AREA[S.set.ua][1]}`, fd = v => `${fmt(v, G.DIST[S.set.ud])} ${G.DIST[S.set.ud][1]}`;
+  const plural = (n, s, p) => `${n} ${n === 1 ? s : p || s + 's'}`;
+  function totals() {
+    const on = S.tracks.filter(t => t.on), b = on.filter(shut), o = on.filter(t => !shut(t)), sum = (l, k) => l.reduce((a, t) => a + m(t)[k], 0);
+    return { on, b, o, area: sum(b, 'area'), perim: sum(b, 'len'), open: sum(o, 'len') };
+  }
+
+  /* ---------- Map ---------- */
+  const esri = n => `https://server.arcgisonline.com/ArcGIS/rest/services/${n}/MapServer/tile/{z}/{y}/{x}`;
+  const osmLink = '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors';
+  const LAYERS = {
+    sat: { url: esri('World_Imagery'), max: 18, credit: 'Imagery: Esri, Maxar, Earthstar Geographics', html: 'Imagery: Esri, Maxar, Earthstar Geographics' },
+    osm: { url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', max: 19, credit: '© OpenStreetMap contributors', html: osmLink, dim: 1 },
+    topo: { url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', sub: 'abc', max: 17, credit: '© OpenStreetMap contributors, SRTM. Style © OpenTopoMap (CC-BY-SA)', html: osmLink + ', SRTM. Style © <a href="https://opentopomap.org" target="_blank" rel="noopener">OpenTopoMap</a> (CC-BY-SA)', dim: 1 }
+  };
+  // OpenStreetMap refuses tiles to pages opened straight from disk, which send no referrer.
+  if (local) {
+    LAYERS.osm = { url: esri('World_Street_Map'), max: 18, credit: 'Map: Esri and contributors', html: 'Map: Esri and contributors', dim: 1 };
+    LAYERS.topo = { url: esri('World_Topo_Map'), max: 18, credit: 'Map: Esri and contributors', html: 'Map: Esri and contributors', dim: 1 };
+  }
+  if (!LAYERS[S.set.layer]) S.set.layer = 'sat';
+  const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
+  const map = L.map('map', { zoomControl: false, preferCanvas: true, zoomAnimation: !calm, fadeAnimation: !calm, maxZoom: 21 });
+  map.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');
+  const Tools = L.Control.extend({ options: { position: 'topright' }, onAdd() {
+    const d = L.DomUtil.create('div', 'leaflet-bar');
+    for (const [label, id, fn] of [['Fit everything on the map', 'fit', () => fit()], ['Show my location', 'me', () => here(p => ping(p, 'You are here'))]]) {
+      const a = el('a', { href: '#', title: label }, icon(id)); a.setAttribute('role', 'button'); a.setAttribute('aria-label', label);
+      L.DomEvent.on(a, 'click', L.DomEvent.stop).on(a, 'click', fn); d.append(a);
+    }
+    L.DomEvent.disableClickPropagation(d); return d;
+  } });
+  map.addControl(new Tools()); L.control.zoom({ position: 'topright' }).addTo(map);
+  let base; function setLayer(id) {
+    S.set.layer = id; const l = LAYERS[id]; if (base) base.remove();
+    let good = 0, bad = 0; $('#tilemsg').hidden = true;
+    base = L.tileLayer(l.url, { subdomains: l.sub || 'abc', maxNativeZoom: l.max, maxZoom: 21, attribution: l.html, crossOrigin: 'anonymous', className: l.dim ? 'dimtiles' : '' })
+      .on('tileload', () => { good++; $('#tilemsg').hidden = true; }).on('tileerror', () => { if (++bad > 3 && !good) $('#tilemsg').hidden = false; }).addTo(map);
+    $$('.layers button').forEach(b => b.setAttribute('aria-pressed', b.dataset.layer === id)); save();
+  }
+  $$('.layers button').forEach(b => b.onclick = () => setLayer(b.dataset.layer));
+  if (S.view) map.setView(S.view.slice(0, 2), S.view[2]); else map.setView([10.2, 76.6], 7);
+  const shapes = L.featureGroup().addTo(map), marks = L.featureGroup().addTo(map); let pin;
+  function fit(list) {
+    const b = G.bounds(list || S.tracks.map(t => t.pts).concat([S.points.map(w => w.p)]));
+    if (b) map.fitBounds([[b.s, b.w], [b.n, b.e]], { paddingTopLeft: [24, Math.min(60, map.getSize().y * .14)], paddingBottomRight: [60, Math.min(34, map.getSize().y * .1)], maxZoom: 18, animate: !calm }); else if (!list) toast('Nothing to show yet. Import a file first.');
+  }
+  function ping(p, label) {
+    if (pin) pin.remove();
+    pin = L.circleMarker(p, { radius: 10, color: '#fff', weight: 4, fillColor: '#007cc2', fillOpacity: 1 }).addTo(map).bindTooltip(el('span', { textContent: label }), { permanent: true, direction: 'top', offset: [0, -10], className: 'wp' });
+    map.setView(p, Math.max(map.getZoom(), 16), { animate: !calm });
+  }
+  function here(done) {
+    if (!navigator.geolocation || !isSecureContext) return toast('Location needs the app to be opened from an https address.');
+    toast('Finding your location…');
+    navigator.geolocation.getCurrentPosition(g => { toast(`Location found, accurate to about ${Math.round(g.coords.accuracy)} m`); done([g.coords.latitude, g.coords.longitude]); },
+      e => toast(e.code === 1 ? 'Location is blocked. Allow it for this page in your browser settings.' : 'Your location could not be found. Try again with a clear view of the sky.'), { enableHighAccuracy: true, timeout: 20000 });
+  }
+  function draw() {
+    shapes.clearLayers(); marks.clearLayers();
+    for (const t of S.tracks) {
+      if (!t.on) continue;
+      const pick = () => { openRow = t.id; tab('tracks', true); renderTracks(); const r = $(`[data-id="${t.id}"]`); if (r) r.scrollIntoView({ block: 'nearest' }); };
+      if (shut(t)) L.polygon([t.pts, ...t.holes], { stroke: false, fillColor: '#d6006a', fillOpacity: .2 }).on('click', pick).addTo(shapes);
+      const lines = t.closed ? [t.pts, ...t.holes].map(r => r.concat([r[0]])) : [t.pts];
+      L.polyline(lines, { color: t.closed ? '#fff' : '#26180a', weight: 7, opacity: .9 }).on('click', pick).addTo(shapes);
+      L.polyline(lines, { color: t.closed ? '#d6006a' : '#ffd400', weight: 3.5, interactive: false }).addTo(shapes);
+      if (!t.closed) {
+        if (virtual(t)) L.polyline([t.pts[t.pts.length - 1], t.pts[0]], { color: '#fff', weight: 3.5, dashArray: '7 8', interactive: false }).addTo(shapes);
+        for (const p of [t.pts[0], t.pts[t.pts.length - 1]]) L.circleMarker(p, { radius: 6, color: '#26180a', weight: 2.5, fillColor: '#ffd400', fillOpacity: 1, interactive: false }).addTo(shapes);
+      }
+    }
+    for (const w of S.points) L.circleMarker(w.p, { radius: 6, color: '#fff', weight: 2.5, fillColor: '#0c2b23', fillOpacity: 1 }).bindTooltip(el('span', { textContent: w.name }), { permanent: S.set.names, direction: 'right', offset: [8, 0], className: 'wp' }).addTo(marks);
+  }
+
+  /* The neatline: alternating bars and DMS labels that follow the map */
+  function neat() {
+    const c = $('#neat'), F = $('#frame'), W = F.clientWidth, H = F.clientHeight, r = Math.min(devicePixelRatio || 1, 3), cs = getComputedStyle(F), v = n => parseFloat(cs.getPropertyValue(n)), t = v('--t'), l = v('--l'), b = v('--b');
+    if (c.width !== Math.round(W * r) || c.height !== Math.round(H * r)) { c.width = Math.round(W * r); c.height = Math.round(H * r); }
+    const g = c.getContext('2d'), ink = getComputedStyle(document.body).color, bar = 4; g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, W, H);
+    g.fillStyle = g.strokeStyle = ink; g.lineWidth = 1; g.font = '550 12px Archivo,sans-serif'; g.textAlign = 'center';
+    const s = map.getSize(); if (!s.x || !s.y) return;
+    const A = map.containerPointToLatLng([0, 0]), Z = map.containerPointToLatLng([s.x, s.y]), steps = [.1, .2, .5, 1, 2, 5, 10, 20, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200, 18000, 36000, 72000, 108000];
+    const pick = (span, px) => steps.find(q => q / 3600 / span * px >= 96) || 108000, text = (q, lat, st) => st >= 3600 ? `${Math.abs(Math.round(q))}°${lat ? q < 0 ? 'S' : 'N' : q < 0 ? 'W' : 'E'}` : G.dms(q, lat, st < 1 ? 1 : 0);
+    const run = (from, to, px, lat, pos) => {
+      const st = pick(Math.abs(to - from), px), half = st / 2;
+      for (let i = Math.floor(Math.min(from, to) * 3600 / half); i * half / 3600 < Math.max(from, to); i++) {
+        const q = i * half / 3600, a = Math.max(0, Math.min(px, pos(q))), e = Math.max(0, Math.min(px, pos(q + half / 3600)));
+        if (i % 2 === 0) { if (lat) { g.fillRect(l - bar - 1, t + Math.min(a, e), bar, Math.abs(e - a)); g.fillRect(l + s.x + 1, t + Math.min(a, e), bar, Math.abs(e - a)); } else { g.fillRect(l + a, t - bar - 1, e - a, bar); g.fillRect(l + a, t + s.y + 1, e - a, bar); }
+          const at = pos(q); if (at > 36 && at < px - 36) { if (!lat) g.fillText(text(q, false, st), l + at, t - 9); else if (l > 15) { g.save(); g.translate(l - 9, t + at); g.rotate(-Math.PI / 2); g.fillText(text(q, true, st), 0, 0); g.restore(); } } }
+      }
+    };
+    run(A.lng, Z.lng, s.x, false, q => map.latLngToContainerPoint([A.lat, q]).x);
+    run(Math.max(-85, Z.lat), Math.min(85, A.lat), s.y, true, q => map.latLngToContainerPoint([Math.max(-85, Math.min(85, q)), A.lng]).y);
+    g.strokeRect(l - bar - 1.5, t - bar - 1.5, s.x + 2 * bar + 3, s.y + 2 * bar + 3); g.strokeRect(l - .5, t - .5, s.x + 1, s.y + 1);
+  }
+  let raf; const neatSoon = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(neat); };
+  map.on('move zoomend resize', neatSoon).on('moveend', () => { const c = map.getCenter(); S.view = [c.lat, c.lng, map.getZoom()]; save(); });
+  const ro = new ResizeObserver(() => { map.invalidateSize({ animate: false, pan: true }); neatSoon(); }); ro.observe($('#map'));
+  matchMedia('(prefers-color-scheme:dark)').addEventListener('change', () => setTheme());
+  if (document.fonts) document.fonts.ready.then(neatSoon);
+
+  /* ---------- Rendering ---------- */
+  function renderRead() {
+    const t = totals(), line = !t.b.length && t.o.length, a = fmt(t.area, G.AREA[S.set.ua]);
+    const held = t.o.filter(x => x.held).length, st = $('#status'); st.textContent = '';
+    $('#area').textContent = a; $('#perim').textContent = fmt(line ? t.open : t.perim, G.DIST[S.set.ud]); $('#plabel').textContent = line ? 'Distance' : 'Perimeter';
+    const n = Math.max(a.length, 5); $('#read').style.setProperty('--fs', Math.floor(500 / n) + 'px'); $('#read').style.setProperty('--fsm', Math.floor(300 / n) + 'px');
+    if (!S.tracks.length) st.textContent = S.points.length ? plural(S.points.length, 'point') : 'No tracks yet';
+    else if (!t.on.length) st.textContent = 'No tracks selected';
+    else st.textContent = [t.b.length && plural(t.b.length, 'boundary', 'boundaries'), t.o.length && plural(t.o.length, 'open path') + (line ? '' : ` (${fd(t.open)})`)].filter(Boolean).join(', ') + (held ? ', ' : '. ');
+    const warn = held ? `${held} not joined` : S.set.method === 'utm43' && t.on.some(x => { const b = G.bounds([x.pts]); return b.w < 72 || b.e > 78 || b.s < 0; }) ? 'Some data is outside UTM zone 43N.' : '';
+    if (warn) st.append(el('b', { textContent: warn }));
+  }
+  function row(kind, o, right, sub, warn, extra) {
+    const open = openRow === o.id, head = el('button', { className: 'nm', type: 'button' }, el('span', { textContent: o.name }), el('em', { textContent: right }), icon('chev'), sub ? el('small', { textContent: sub, className: warn ? 'w' : '' }) : null);
+    head.setAttribute('aria-expanded', open); head.onclick = () => { openRow = open ? null : o.id; renderLists(); const b = $(`[data-id="${o.id}"] .nm`); if (b) b.focus({ preventScroll: true }); };
+    const r = el('div', { className: 'it' + (o.on === false ? ' off' : '') }, el('div', {}, extra, head)); r.dataset.id = o.id;
+    if (open) {
+      const name = el('input', { className: 'text', value: o.name }); name.setAttribute('aria-label', 'Name');
+      name.onchange = () => { const v = name.value.trim(); if (v && v !== o.name) { snap(); S[kind] = S[kind].map(x => x === o ? { ...o, name: v } : x); render(); } };
+      r.append(el('div', { className: 'more' }, name, el('div', { className: 'row' },
+        el('button', { className: 'btn', textContent: 'Zoom to', onclick: () => fit(kind === 'tracks' ? [o.pts] : [[o.p]]) }),
+        el('button', { className: 'btn danger', textContent: 'Remove', onclick: () => { snap(); S[kind] = S[kind].filter(x => x.id !== o.id); render(); toast(`Removed ${o.name}`, true); } }))));
+    }
+    return r;
+  }
+  function renderTracks() {
+    const box = $('#tracks'); box.textContent = '';
+    if (!S.tracks.length) box.append(el('p', { className: 'none', textContent: 'Imported tracks and boundaries appear here.' }));
+    for (const t of S.tracks) {
+      const c = el('input', { type: 'checkbox', checked: t.on }); c.setAttribute('aria-label', `Include ${t.name}`);
+      c.onchange = () => { S.tracks = S.tracks.map(x => x.id === t.id ? { ...x, on: c.checked } : x); render(); const n = $(`[data-id="${t.id}"] input`); if (n) n.focus({ preventScroll: true }); };
+      const v = m(t), bad = shut(t) && crosses(t);
+      const sub = t.held || (bad ? 'Boundary crosses itself, so the area may be wrong' : shut(t) ? `${virtual(t) ? 'Closed with a straight line' : 'Boundary'}, ${fd(v.len)} around${t.holes.length ? `, ${plural(t.holes.length, 'enclave')} removed` : ''}` : `Open path, ${t.pts.length.toLocaleString('en-IN')} points`);
+      box.append(row('tracks', t, shut(t) ? fa(v.area) : fd(v.len), sub, t.held || bad, el('label', { className: 'tick' }, c)));
+    }
+    $('#trackbar').hidden = !S.tracks.length; const any = S.tracks.some(t => t.on); $('#all').textContent = any ? 'Select none' : 'Select all'; $('#rmsel').disabled = !any;
+    $('#join').disabled = !S.tracks.some(t => t.on && !t.closed);
+  }
+  function renderPoints() {
+    const box = $('#points'); box.textContent = '';
+    for (const w of S.points) box.append(row('points', w, '', `${G.dms(w.p[0], true)}, ${G.dms(w.p[1], false)}`));
+    $('#ring').hidden = S.points.length < 3;
+  }
+  const FORMATS = [['pdf', 'PDF sketch map'], ['png', 'Map image'], ['kml', 'KML'], ['kmz', 'KMZ'], ['shp', 'Shapefile (zipped)']];
+  const canShare = (() => { try { return matchMedia('(pointer:coarse)').matches && navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.png', { type: 'image/png' })] }); } catch (e) { return false; } })();
+  for (const [id, label] of FORMATS) {
+    const go = share => async e => { const b = e.currentTarget; b.disabled = true; try { await output(id, share); } catch (x) { toast(x.message || 'The export did not finish. Try again.'); } b.disabled = !has(); };
+    const sv = el('button', { className: 'btn', textContent: 'Save', onclick: go(false) }); sv.setAttribute('aria-label', `Save ${label}`);
+    const sh = canShare && /pdf|png/.test(id) ? el('button', { className: 'btn', textContent: 'Share', onclick: go(true) }) : null; if (sh) sh.setAttribute('aria-label', `Share ${label}`);
+    $('#formats').append(el('div', { className: 'fmt' }, el('span', { textContent: label }), sh, sv));
+  }
+  const has = () => S.points.length > 0 || S.tracks.some(t => t.on), title = () => S.title.trim() || 'GPS_Area_Viewer';
+  function renderExport() {
+    $$('#formats button').forEach(b => b.disabled = !has()); if (document.activeElement !== $('#title')) $('#title').value = title();
+    const b = G.bounds(S.tracks.filter(t => t.on).map(t => t.pts).concat([S.points.map(w => w.p)])), e = $('#earth'); e.hidden = !b; $('#clear').hidden = !S.tracks.length && !S.points.length;
+    if (b) e.href = `https://earth.google.com/web/@${((b.s + b.n) / 2).toFixed(6)},${((b.w + b.e) / 2).toFixed(6)},0a,${Math.round(Math.max(600, 1.8 * G.dist([b.s, b.w], [b.n, b.e])))}d,35y,0h,0t,0r`;
+  }
+  function renderLists() { renderTracks(); renderPoints(); }
+  function render() { renderRead(); renderLists(); renderExport(); draw(); $('#empty').hidden = S.tracks.length + S.points.length > 0 || dismissed; $('#undo').disabled = !past.length; save(); }
+  let dismissed = false;
+
+  /* ---------- Import ---------- */
+  function add(r, src) {
+    S.tracks = S.tracks.concat(r.tracks.map(t => ({ id: seq++, src, on: true, held: null, ...t, holes: t.holes || [] }))); S.points = S.points.concat(r.points.map(w => ({ id: seq++, ...w })));
+    if (!S.title) S.title = src;
+  }
+  async function load(files) {
+    if (!files.length) return; toast('Reading…');
+    const got = [], fail = [];
+    for (const f of files) { try { got.push([await IO.read(f.name, await f.arrayBuffer(), S.set.merge), f.name.replace(/\.[^.]+$/, '')]); } catch (e) { fail.push(`${f.name}: ${e.message}`); } }
+    if (got.length) { snap(); got.forEach(g => add(...g)); render(); fit(got.flatMap(([r]) => r.tracks.map(t => t.pts).concat([r.points.map(w => w.p)]))); }
+    const nt = got.reduce((a, [r]) => a + r.tracks.length, 0), np = got.reduce((a, [r]) => a + r.points.length, 0);
+    toast(fail.length ? fail.join(' ') : `Imported ${[nt && plural(nt, 'track'), np && plural(np, 'point')].filter(Boolean).join(' and ')}`, got.length > 0);
+  }
+  $('#import').onclick = $('#import2').onclick = () => $('#file').click();
+  $('#file').onchange = e => { const f = [...e.target.files]; e.target.value = ''; load(f); };
+  let depth = 0; const files = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+  addEventListener('dragenter', e => { if (files(e)) { depth++; $('#drop').hidden = false; } });
+  addEventListener('dragleave', e => { if (files(e) && --depth <= 0) { depth = 0; $('#drop').hidden = true; } });
+  addEventListener('dragover', e => { if (files(e)) e.preventDefault(); });
+  addEventListener('drop', e => { if (files(e)) { e.preventDefault(); depth = 0; $('#drop').hidden = true; load([...e.dataTransfer.files]); } });
+  $('#sample').onclick = () => {
+    const at = (a, r) => [8.64 + r * Math.sin(a) / 110600, 77.16 + r * Math.cos(a) / 110060], rad = a => 620 + 130 * Math.sin(2 * a + .6) + 70 * Math.sin(3 * a) + 24 * Math.sin(11 * a) + 12 * Math.sin(23 * a + 1);
+    const arc = (a, b) => Array.from({ length: 70 }, (_, i) => { const t = a + (b - a) * i / 69; return at(t, rad(t)); });
+    const trail = Array.from({ length: 40 }, (_, i) => [8.6372 + i * .00014, 77.1572 + i * .00009 + .0006 * Math.sin(i / 5)]);
+    snap(); add({ tracks: [['North ridge', arc(.2, 2.3)], ['West stream', arc(4.35, 2.315)], ['South road', arc(4.362, 6.47)], ['Patrol trail', trail]].map(([name, pts]) => ({ name, pts, closed: false })), points: [{ name: 'Camp shed', p: [8.6401, 77.1578] }, { name: 'Check post', p: at(5.3, rad(5.3)) }] }, 'Sample block');
+    render(); fit(); toast('Sample data, not a real boundary. Try Join selected tracks.', true);
+  };
+
+  /* ---------- Tools ---------- */
+  $('#undo').onclick = undo;
+  addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && !/INPUT|SELECT/.test(e.target.tagName)) { e.preventDefault(); undo(); } });
+  $('#all').onclick = () => { const on = !S.tracks.some(t => t.on); S.tracks = S.tracks.map(t => ({ ...t, on })); render(); };
+  $('#rmsel').onclick = () => { const n = S.tracks.filter(t => t.on).length; snap(); S.tracks = S.tracks.filter(t => !t.on); render(); toast(`Removed ${plural(n, 'track')}`, true); };
+  $('#clear').onclick = () => { snap(); Object.assign(S, { tracks: [], points: [], title: '' }); if (pin) { pin.remove(); pin = null; } render(); toast('Everything cleared', true); };
+  $('#tol').onchange = e => { const v = parseFloat(e.target.value.replace(',', '.')); if (v > 0 && v <= 5000) S.set.tol = v; else toast('Enter a gap tolerance between 0 and 5,000 metres.'); e.target.value = S.set.tol; save(); };
+  $('#join').onclick = () => {
+    const r = G.join(S.tracks, S.set.tol, S.set.validate); snap(); S.tracks = r.tracks; render(); body.scrollTop = 0;
+    const say = [r.closed && `Closed ${plural(r.closed, 'boundary', 'boundaries')}`, r.joined && `Joined ${plural(r.joined, 'longer open path')}`, r.held && `${plural(r.held, 'path')} left open`].filter(Boolean).join('. ');
+    toast(say + '.' + (r.crossed ? ' A boundary that crosses itself was not closed.' : ''), true);
+  };
+  for (const k of ['validate', 'merge', 'close', 'names']) { const i = $('#' + k); i.checked = S.set[k]; i.onchange = () => { S.set[k] = i.checked; render(); }; }
+  $('#tol').value = S.set.tol;
+  for (const [id, src] of [['ua', G.AREA], ['ud', G.DIST]]) { const s = $('#' + id); for (const k in src) s.append(el('option', { value: k, textContent: src[k][1], title: src[k][0] })); s.value = S.set[id]; s.onchange = () => { S.set[id] = s.value; render(); }; }
+  for (const k in G.METHODS) { const i = el('input', { type: 'radio', name: 'method', value: k, checked: S.set.method === k, onchange: () => { S.set.method = k; render(); } }); $('#methods').append(el('label', { className: 'opt' }, i, el('span', { textContent: G.METHODS[k].name }, el('small', { textContent: G.METHODS[k].note })))); }
+
+  const boxes = a => $$(`.dms[data-axis=${a}] input`), hem = a => $(`.dms[data-axis=${a}] .hem`);
+  const HEM = { N: 'north', S: 'south', E: 'east', W: 'west' }, setHem = (b, h) => { b.textContent = h; b.setAttribute('aria-label', 'Hemisphere: ' + HEM[h]); };
+  const msg = (s, err) => { $('#cmsg').textContent = s; $('#cmsg').classList.toggle('err', !!err); };
+  function fill(p) { ['lat', 'lon'].forEach((a, i) => { const d = G.dmsParts(p[i], 2); boxes(a).forEach((b, j) => b.value = j === 2 ? +d[2].toFixed(2) : d[j]); setHem(hem(a), i ? p[1] < 0 ? 'W' : 'E' : p[0] < 0 ? 'S' : 'N'); }); msg('You can paste a full coordinate into any box.'); }
+  function coord() {
+    const part = a => { const v = boxes(a).map(b => b.value.trim().replace(',', '.')); if (!v[0]) return null; if (v.some(x => x && !/^\d+(\.\d*)?$|^\.\d+$/.test(x))) return null; return v.map(x => String(+x || 0)).join(' ') + ' ' + hem(a).textContent; };
+    const a = part('lat'), b = part('lon'), p = a && b && G.parseCoord(`${a} ${b}`);
+    if (!p) msg(a && b ? 'Check the values: minutes and seconds go up to 59, latitude to 90, longitude to 180.' : 'Enter degrees for both latitude and longitude, using numbers only.', true); else msg('You can paste a full coordinate into any box.');
+    return p;
+  }
+  $$('.hem').forEach(b => b.onclick = () => setHem(b, { N: 'S', S: 'N', E: 'W', W: 'E' }[b.textContent]));
+  $$('.dms input').forEach(i => i.addEventListener('paste', e => { const s = (e.clipboardData || { getData: () => '' }).getData('text').trim(); if (/^\d*\.?\d*$/.test(s)) return; e.preventDefault(); const p = G.parseCoord(s); if (p) fill(p); else msg('That isn’t a coordinate. Try 8°37\'07.0"N, 77°05\'55.7"E', true); }));
+  $('#coord').onsubmit = e => {
+    e.preventDefault(); const p = coord(); if (!p) return; snap(); const name = $('#pname').value.trim() || `Point ${S.points.length + 1}`;
+    S.points = S.points.concat([{ id: seq++, name, p }]); if (pin) { pin.remove(); pin = null; } $('#pname').value = ''; $$('.dms input').forEach(b => b.value = ''); render(); map.setView(p, Math.max(map.getZoom(), 14), { animate: !calm }); toast(`Added ${name}`, true);
+  };
+  $('#find').onclick = () => { const p = coord(); if (p) { dismissed = true; $('#empty').hidden = true; ping(p, $('#pname').value.trim() || 'Temporary point'); } };
+  $('#here').onclick = () => here(fill);
+  $('#ring').onclick = () => { snap(); S.tracks = S.tracks.concat([{ id: seq++, name: 'Boundary from points', src: '', on: true, held: null, closed: true, holes: [], pts: S.points.map(w => w.p) }]); tab('tracks', true); render(); toast('Made a boundary, joining points in list order', true); };
+
+  /* ---------- Export ---------- */
+  $('#title').oninput = e => { S.title = e.target.value; save(); };
+  async function output(id, share) {
+    const t = totals(), tr = t.on, name = title(), file = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').slice(0, 100);
+    const d = () => ({ title: name, points: S.points, area: fa(t.area), perim: fd(t.perim), openLen: t.o.length ? fd(t.open) : '', method: G.METHODS[S.set.method].name, date: new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }), tracks: tr.map(x => ({ ...x, virtual: virtual(x), value: fa(m(x).area) })) });
+    let data, ext = id, type, note = '';
+    if (id === 'pdf') { data = await Sheet.sketch(d()); type = 'application/pdf'; }
+    else if (id === 'png') { toast('Making the map image…'); const r = await Sheet.image(d(), LAYERS[S.set.layer]); data = r.blob; type = 'image/png'; if (!r.tiles) note = ' without a map background, which could not be loaded'; }
+    else if (id === 'kml') { data = IO.toKML(name, tr, S.points); type = 'application/vnd.google-earth.kml+xml'; }
+    else if (id === 'kmz') { data = await IO.toKMZ(name, tr, S.points); type = 'application/vnd.google-earth.kmz'; }
+    else { data = await IO.toSHP(file, tr, S.points, S.set.method); type = 'application/zip'; ext = 'zip'; }
+    const f = new File([data], `${file}.${ext}`, { type });
+    if (share) { try { await navigator.share({ files: [f], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+    const a = el('a', { href: URL.createObjectURL(f), download: f.name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    toast(`Saved ${f.name}${note}`);
+  }
+
+  /* ---------- Panel, tabs, theme ---------- */
+  const panel = $('#panel'), body = $('#body'), TABS = ['tracks', 'measure', 'points', 'export'];
+  const height = h => { panel.style.setProperty('--h', typeof h === 'number' ? h + 'px' : h); const up = h !== 0; body.inert = !up && small.matches; $('#grip').setAttribute('aria-expanded', up); };
+  small.addEventListener('change', () => height('clamp(150px,100dvh - 400px,34dvh)'));
+  const isUp = () => body.offsetHeight > 20;
+  function tab(id, openPanel) {
+    S.set.tab = id; for (const t of TABS) { const b = $('#t-' + t), on = t === id; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; $('#p-' + t).hidden = !on; }
+    if (openPanel && !isUp()) height('clamp(150px,100dvh - 400px,34dvh)'); save();
+  }
+  TABS.forEach((t, i) => { const b = $('#t-' + t);
+    b.onclick = () => { if (small.matches && S.set.tab === t && isUp()) height(0); else { if (S.set.tab !== t) body.scrollTop = 0; tab(t, true); } };
+    b.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: 3 }[e.key]; if (d) { const n = TABS[(i + d) % 4]; tab(n, true); $('#t-' + n).focus(); } }; });
+  const grip = $('#grip'); let drag = null;
+  grip.onpointerdown = e => { drag = { y: e.clientY, h: body.offsetHeight, moved: false }; grip.setPointerCapture(e.pointerId); };
+  grip.onpointermove = e => { if (!drag) return; const dy = drag.y - e.clientY; if (Math.abs(dy) > 5) drag.moved = true; if (drag.moved) { panel.classList.add('drag'); height(Math.max(1, Math.min(innerHeight * .62, drag.h + dy))); } };
+  grip.onpointerup = grip.onpointercancel = () => { panel.classList.remove('drag'); if (drag && drag.moved) { const h = body.offsetHeight; if (h < 90) height(0); grip.dataset.skip = '1'; setTimeout(() => delete grip.dataset.skip, 50); } drag = null; };
+  grip.onclick = () => { if (!grip.dataset.skip) height(isUp() ? 0 : 'clamp(150px,100dvh - 400px,34dvh)'); };
+
+  const root = document.documentElement;
+  function setTheme(next) {
+    const now = root.dataset.theme || 'auto', t = next ? { auto: 'light', light: 'dark', dark: 'auto' }[now] : now;
+    if (t === 'auto') delete root.dataset.theme; else root.dataset.theme = t;
+    try { if (t === 'auto') localStorage.removeItem('gav-theme'); else localStorage.setItem('gav-theme', t); } catch (e) { /* not kept */ }
+    const b = $('#theme'), s = { auto: 'Theme: match device', light: 'Theme: light', dark: 'Theme: dark' }[t]; b.querySelector('use').setAttribute('href', '#i-' + t); b.title = s; b.setAttribute('aria-label', s);
+    $('meta[name=theme-color]').content = getComputedStyle(document.body).backgroundColor; neatSoon(); if (next) toast(s);
+  }
+  $('#theme').onclick = () => setTheme(true);
+  $('#about').onclick = () => $('#dlg').showModal();
+
+  setTheme(); setLayer(S.set.layer); tab(TABS.includes(S.set.tab) ? S.set.tab : 'tracks'); if (!S.tracks.length && !S.points.length && small.matches) height(0);
+  render();
+  $('#sample').addEventListener('click', () => { if (!isUp()) height('clamp(150px,100dvh - 400px,34dvh)'); setTimeout(() => fit(), 260); });
+  if ('serviceWorker' in navigator && !local) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();
