@@ -227,9 +227,18 @@
   const has = () => S.points.length > 0 || S.tracks.some(t => t.on), title = () => S.title.trim() || 'GPS_Area_Viewer';
   function renderExport() {
     $$('#formats button').forEach(b => b.disabled = !has()); if (document.activeElement !== $('#title')) $('#title').value = title();
-    const b = G.bounds(S.tracks.filter(t => t.on).map(t => t.pts).concat([S.points.map(w => w.p)])), e = $('#earth'); e.hidden = !b; $('#clear').hidden = !S.tracks.length && !S.points.length;
+    const b = G.bounds(S.tracks.filter(t => t.on).map(t => t.pts).concat([S.points.map(w => w.p)])), e = $('#earth'), en = $('#earthnote');
+    e.hidden = !b; if (en) en.hidden = !b; // the guard keeps an older cached index.html from breaking render()
+    $('#clear').hidden = !S.tracks.length && !S.points.length;
     if (b) e.href = `https://earth.google.com/web/@${((b.s + b.n) / 2).toFixed(6)},${((b.w + b.e) / 2).toFixed(6)},0a,${Math.round(Math.max(600, 1.8 * G.dist([b.s, b.w], [b.n, b.e])))}d,35y,0h,0t,0r`;
   }
+  // The link itself opens Google Earth in a new tab. This also saves a KML of the same data, because Earth Web
+  // cannot take geometry from a URL. No preventDefault, so the browser still follows the link.
+  $('#earth').addEventListener('click', () => {
+    if (!has()) return;
+    output('kml', false, '. In Google Earth choose Projects > Import KML file.')
+      .catch(x => toast(x.message || 'The KML did not save. Try again.'));
+  });
   function renderLists() { renderTracks(); renderPoints(); }
   function render() { renderRead(); renderLists(); renderExport(); draw(); $('#empty').hidden = S.tracks.length + S.points.length > 0 || dismissed; $('#undo').disabled = !past.length; save(); }
   let dismissed = false;
@@ -306,7 +315,7 @@
   $('#ring').onclick = () => { snap(); S.tracks = S.tracks.concat([{ id: seq++, name: 'Boundary from points', src: '', on: true, held: null, closed: true, holes: [], pts: S.points.map(w => w.p) }]); tab('tracks', true); render(); toast('Made a boundary, joining points in list order', true); };
   /* ---------- Export ---------- */
   $('#title').oninput = e => { S.title = e.target.value; save(); };
-  async function output(id, share) {
+  async function output(id, share, hint = '') {
     const t = totals(), tr = t.on, name = title(), file = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').slice(0, 100);
     const d = () => ({ title: name, points: S.points, names: S.set.names, area: fa(t.area), perim: fd(t.perim), openLen: t.o.length ? fd(t.open) : '', method: G.METHODS[S.set.method].name, date: new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }), tracks: tr.map(x => ({ ...x, virtual: virtual(x), value: fa(m(x).area) })) });
     let data, ext = id, type, note = '';
@@ -322,7 +331,7 @@
     const f = new File([data], `${file}.${ext}`, { type });
     if (share) { try { await navigator.share({ files: [f], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; } }
     const a = el('a', { href: URL.createObjectURL(f), download: f.name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-    toast(`Saved ${f.name}${note}`);
+    toast(`Saved ${f.name}${note}${hint}`);
   }
   /* ---------- Panel, tabs, theme ---------- */
   const panel = $('#panel'), body = $('#body'), TABS = ['tracks', 'measure', 'points', 'export'];

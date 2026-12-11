@@ -1,6 +1,6 @@
 /* Keeps the app itself available offline. Map tiles are not stored, in line with tile providers' policies. */
 // Bump this on every release. Activate deletes older gav-web-* caches, and the page shows "new version" when it changes.
-const CACHE = 'gav-web-4';
+const CACHE = 'gav-web-6';
 // './' is the page itself. index.html is left out on purpose: it would be a second copy of the same page
 // and can come back as a redirected response, which browsers refuse to use for a navigation.
 const FILES = ['./', 'app.css', 'manifest.webmanifest', 'js/geo.js', 'js/io.js', 'js/sheet.js', 'js/app.js', 'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css', 'vendor/geographiclib.js', 'vendor/jszip.js', 'vendor/archivo.woff2', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];

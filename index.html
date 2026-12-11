@@ -99,7 +99,8 @@
       <label class="stack" for="title">File name and map heading<input id="title" class="text" autocomplete="off"></label>
       <div id="formats"></div>
       <p class="note">Exports include selected tracks and all points. Open paths are exported as lines, even when &ldquo;Calculate open paths as closed areas&rdquo; is on.</p>
-      <div class="row"><a class="btn" id="earth" target="_blank" rel="noopener">Open location in Google Earth</a><button class="btn danger" id="clear">Clear everything</button></div>
+      <p class="note" id="earthnote">Saves a KML of the ticked tracks and all points, then opens Google Earth in a new tab. In Earth Web choose Projects &gt; Import KML file. In Earth Pro use File &gt; Open.</p>
+      <div class="row"><a class="btn" id="earth" target="_blank" rel="noopener" aria-describedby="earthnote">Open in Google Earth (saves a KML)</a><button class="btn danger" id="clear">Clear everything</button></div>
     </section>
   </div>
 </aside>
