@@ -8,6 +8,8 @@
   /* ---------- State ---------- */
   const S = { tracks: [], points: [], title: '', view: null, set: { method: 'geodesic', ua: 'ha', ud: 'km', tol: 20, validate: true, merge: true, close: false, names: true, layer: 'sat', tab: 'tracks' } };
   const past = []; let seq = 1, openRow = null, saveFailed = false;
+  // pen: the drawing or vertex edit in progress (never saved). picked: ids of ticked points, in tick order (never saved).
+  let pen = null; const picked = new Set();
   /* Anything read back from localStorage is untrusted: rebuild it field by field. */
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   const okPt = p => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]);
@@ -125,8 +127,10 @@
   function draw() {
     shapes.clearLayers(); marks.clearLayers();
     for (const t of S.tracks) {
-      if (!t.on) continue;
-      const pick = () => { openRow = t.id; tab('tracks', true); renderTracks(); const r = $(`[data-id="${t.id}"]`); if (r) r.scrollIntoView({ block: 'nearest' }); };
+      // A track whose vertices are being edited is shown by the edit preview instead.
+      if (!t.on || (pen && pen.id === t.id)) continue;
+      // While drawing or editing, a tap on an existing shape only places or removes a point.
+      const pick = () => { if (pen) return; openRow = t.id; tab('tracks', true); renderTracks(); const r = $(`[data-id="${t.id}"]`); if (r) r.scrollIntoView({ block: 'nearest' }); };
       if (shut(t)) L.polygon([t.pts, ...t.holes], { stroke: false, fillColor: '#d6006a', fillOpacity: .2 }).on('click', pick).addTo(shapes);
       const lines = t.closed ? [t.pts, ...t.holes].map(r => r.concat([r[0]])) : [t.pts];
       L.polyline(lines, { color: t.closed ? '#fff' : '#26180a', weight: 7, opacity: .9 }).on('click', pick).addTo(shapes);
@@ -188,12 +192,13 @@
         const v = name.value.trim();
         if (v && v !== o.name) {
           snap(); const id = o.id; o = { ...o, name: v }; S[kind] = S[kind].map(x => x.id === id ? o : x);
-          head.firstChild.textContent = v; const cb = r.querySelector('.tick input'); if (cb) cb.setAttribute('aria-label', `Include ${v}`);
+          head.firstChild.textContent = v; const cb = r.querySelector('.tick input'); if (cb) cb.setAttribute('aria-label', `${kind === 'points' ? 'Select' : 'Include'} ${v}`);
           draw(); $('#undo').disabled = false; save();
         }
       };
       r.append(el('div', { className: 'more' }, name, el('div', { className: 'row' },
         el('button', { className: 'btn', textContent: 'Zoom to', onclick: () => fit(kind === 'tracks' ? [o.pts] : [[o.p]]) }),
+        kind === 'tracks' ? el('button', { className: 'btn', textContent: 'Remove vertices', onclick: () => penStart('edit', o) }) : null,
         el('button', { className: 'btn danger', textContent: 'Remove', onclick: () => { snap(); S[kind] = S[kind].filter(x => x.id !== o.id); render(); toast(`Removed ${o.name}`, true); } }))));
     }
     return r;
@@ -213,8 +218,20 @@
   }
   function renderPoints() {
     const box = $('#points'); box.textContent = '';
-    for (const w of S.points) box.append(row('points', w, '', `${G.dms(w.p[0], true)}, ${G.dms(w.p[1], false)}`));
-    $('#ring').hidden = S.points.length < 3;
+    const ids = new Set(S.points.map(w => w.id)); for (const id of picked) if (!ids.has(id)) picked.delete(id); // forget points that are gone
+    for (const w of S.points) {
+      const c = el('input', { type: 'checkbox', name: 'pick', checked: picked.has(w.id) }); c.setAttribute('aria-label', `Select ${w.name}`);
+      // Ticking only updates the button bar. Re-rendering the list here would steal focus from the checkbox.
+      c.onchange = () => { if (c.checked) picked.add(w.id); else picked.delete(w.id); pointBar(); };
+      box.append(row('points', w, '', `${G.dms(w.p[0], true)}, ${G.dms(w.p[1], false)}`, false, el('label', { className: 'tick' }, c)));
+    }
+    pointBar();
+  }
+  function pointBar() {
+    const n = picked.size;
+    $('#pointbar').hidden = !S.points.length;
+    $('#pall').textContent = n && n === S.points.length ? 'Select none' : 'Select all';
+    $('#prm').disabled = !n; $('#ptrack').disabled = n < 2; $('#ring').disabled = n < 3;
   }
   const FORMATS = [['pdf', 'PDF sketch map'], ['png', 'Map image'], ['kml', 'KML'], ['kmz', 'KMZ'], ['shp', 'Shapefile (zipped)']];
   const canShare = (() => { try { return matchMedia('(pointer:coarse)').matches && navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.png', { type: 'image/png' })] }); } catch (e) { return false; } })();
@@ -231,7 +248,9 @@
     $('#clear').hidden = !S.tracks.length && !S.points.length;
   }
   function renderLists() { renderTracks(); renderPoints(); }
-  function render() { renderRead(); renderLists(); renderExport(); draw(); $('#empty').hidden = S.tracks.length + S.points.length > 0 || dismissed; $('#undo').disabled = !past.length; save(); }
+  // The empty-state card stays hidden while drawing, because it would sit over the middle of the map.
+  function showEmpty() { $('#empty').hidden = S.tracks.length + S.points.length > 0 || dismissed || !!pen; }
+  function render() { renderRead(); renderLists(); renderExport(); draw(); showEmpty(); $('#undo').disabled = !past.length; save(); }
   let dismissed = false;
   /* ---------- Import ---------- */
   function add(r, src) {
@@ -256,7 +275,14 @@
   addEventListener('drop', e => { if (files(e)) { e.preventDefault(); depth = 0; $('#drop').hidden = true; load([...e.dataTransfer.files]); } });
   /* ---------- Tools ---------- */
   $('#undo').onclick = undo;
-  addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key || '').toLowerCase() === 'z' && !/INPUT|SELECT/.test(e.target.tagName)) { e.preventDefault(); undo(); } });
+  addEventListener('keydown', e => {
+    // While drawing: Escape cancels, Enter (with nothing focused) finishes, and Ctrl+Z removes the last point instead of undoing the project.
+    if (pen && !/INPUT|SELECT/.test(e.target.tagName) && !$('#dlg').open) {
+      if (e.key === 'Escape') { e.preventDefault(); penCancel(); return; }
+      if (e.key === 'Enter' && e.target === document.body) { e.preventDefault(); penFinish(); return; }
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key || '').toLowerCase() === 'z' && !/INPUT|SELECT/.test(e.target.tagName)) { e.preventDefault(); if (pen) penUndo(); else undo(); }
+  });
   $('#all').onclick = () => { const on = !S.tracks.some(t => t.on); S.tracks = S.tracks.map(t => ({ ...t, on })); render(); };
   $('#rmsel').onclick = () => { const n = S.tracks.filter(t => t.on).length; snap(); S.tracks = S.tracks.filter(t => !t.on); render(); toast(`Removed ${plural(n, 'track')}`, true); };
   $('#clear').onclick = () => { snap(); Object.assign(S, { tracks: [], points: [], title: '' }); if (pin) { pin.remove(); pin = null; } render(); toast('Everything cleared', true); };
@@ -296,7 +322,104 @@
   };
   $('#find').onclick = () => { const p = coord(); if (p) { dismissed = true; $('#empty').hidden = true; ping(p, $('#pname').value.trim() || 'Temporary point'); } };
   $('#here').onclick = () => here(fill);
-  $('#ring').onclick = () => { snap(); S.tracks = S.tracks.concat([{ id: seq++, name: 'Boundary from points', src: '', on: true, held: null, closed: true, holes: [], pts: S.points.map(w => w.p) }]); tab('tracks', true); render(); toast('Made a boundary, joining points in list order', true); };
+  /* ---------- Selecting and joining points ---------- */
+  // Ticked points, in the order they were ticked ("Select all" gives list order).
+  const chosen = () => [...picked].map(id => S.points.find(w => w.id === id)).filter(Boolean);
+  function joinPoints(closed) {
+    const list = chosen(), need = closed ? 3 : 2;
+    if (list.length < need) return toast(`Tick at least ${need} points to make ${closed ? 'a boundary' : 'a track'}.`);
+    snap(); S.tracks = S.tracks.concat([{ id: seq++, name: closed ? 'Boundary from points' : 'Track from points', src: '', on: true, held: null, closed, holes: [], pts: list.map(w => w.p.slice()) }]);
+    picked.clear(); tab('tracks', true); render(); toast(`Made ${closed ? 'a boundary' : 'a track'} from ${plural(list.length, 'point')}, joined in the order you ticked them`, true);
+  }
+  $('#pall').onclick = () => { if (picked.size && picked.size === S.points.length) picked.clear(); else S.points.forEach(w => picked.add(w.id)); renderPoints(); };
+  $('#prm').onclick = () => {
+    const n = S.points.filter(w => picked.has(w.id)).length; if (!n) return;
+    snap(); S.points = S.points.filter(w => !picked.has(w.id)); picked.clear(); render(); toast(`Removed ${plural(n, 'point')}`, true);
+  };
+  $('#ptrack').onclick = () => joinPoints(false);
+  $('#ring').onclick = () => joinPoints(true);
+  /* ---------- Drawing and vertex editing ---------- */
+  // One "pen" covers three jobs: drawing a track, drawing a polygon, and removing vertices from an existing track.
+  // pen = { mode: 'track' | 'polygon' | 'edit', pts: [[lat, lng], ...], id (edit only), closed (edit only), log (edit only), up }
+  const BLUE = '#007cc2', sketch = L.featureGroup().addTo(map), rubber = L.polyline([], { color: BLUE, weight: 2.5, dashArray: '4 6', interactive: false });
+  const nextNum = base => Math.max(0, ...S.tracks.map(t => +((new RegExp('^' + base + ' (\\d+)$').exec(t.name) || [])[1]) || 0)) + 1;
+  function penBar() {
+    const n = pen.pts.length, edit = pen.mode === 'edit', poly = pen.mode === 'polygon', ms = shutp => G.measureTrack({ pts: pen.pts, holes: [] }, shutp, S.set.method); let s;
+    if (edit) s = `${plural(n, 'point')}. Tap a point to remove it.` + (pen.log.length ? ` ${pen.log.length} removed.` : '');
+    else if (!n) s = 'Tap the map to place the first point.';
+    else if (poly) { if (n < 3) s = `${plural(n, 'point')}. A polygon needs at least 3.`; else { const v = ms(true); s = `${plural(n, 'point')}, ${fa(v.area)}, ${fd(v.len)} around`; } }
+    else s = n < 2 ? '1 point. Tap again to continue the line.' : `${plural(n, 'point')}, ${fd(ms(false).len)}`;
+    $('#drawmsg').textContent = s; $('.seg').hidden = edit;
+    for (const [id, on] of [['#mtrack', pen.mode === 'track'], ['#mpoly', poly], ['#dtrack', pen.mode === 'track'], ['#dpoly', poly]]) $(id).setAttribute('aria-pressed', on);
+    $('#dundo').textContent = edit ? 'Restore point' : 'Undo point';
+    $('#dundo').disabled = edit ? !pen.log.length : !n;
+    $('#dfinish').disabled = edit ? !pen.log.length : n < (poly ? 3 : 2);
+  }
+  function penRender() {
+    sketch.clearLayers(); rubber.setLatLngs([]);
+    if (!pen) return;
+    const { pts, mode } = pen, edit = mode === 'edit', closed = mode === 'polygon' || (edit && pen.closed), path = closed && pts.length > 2 ? pts.concat([pts[0]]) : pts;
+    if (closed && pts.length > 2) L.polygon(pts, { stroke: false, fillColor: BLUE, fillOpacity: .18, interactive: false }).addTo(sketch);
+    L.polyline(path, { color: '#fff', weight: 7, opacity: .9, interactive: false }).addTo(sketch);
+    L.polyline(path, { color: BLUE, weight: 3.5, interactive: false }).addTo(sketch);
+    pts.forEach((p, i) => {
+      const dot = L.circleMarker(p, { radius: edit || (i === 0 && mode === 'polygon') ? 8 : 5, color: BLUE, weight: 2.5, fillColor: '#fff', fillOpacity: 1, interactive: edit });
+      if (edit) dot.on('click', () => penRemove(i));
+      dot.addTo(sketch);
+    });
+    rubber.addTo(sketch); penBar();
+  }
+  function penStart(mode, t) {
+    if (pen) {
+      if (pen.mode === 'edit' || mode === 'edit') return toast('Finish or cancel the current edit first.');
+      pen.mode = mode; return penRender(); // switching between track and polygon keeps the points
+    }
+    pen = { mode, pts: [], id: null, closed: false, log: [], up: isUp() };
+    if (mode === 'edit') { pen.id = t.id; pen.pts = t.pts.map(p => p.slice()); pen.closed = t.closed; }
+    map.doubleClickZoom.disable(); $('#map').classList.add('drawing'); $('#drawbar').hidden = false; showEmpty(); draw();
+    if (small.matches) height(0); // give the map the whole screen while drawing
+    if (mode === 'edit') setTimeout(() => { if (pen) fit([t.pts]); }, 260);
+    penRender();
+  }
+  function penStop() {
+    if (!pen) return; const up = pen.up; pen = null;
+    sketch.clearLayers(); rubber.setLatLngs([]); map.doubleClickZoom.enable(); $('#map').classList.remove('drawing'); $('#drawbar').hidden = true;
+    ['#dtrack', '#dpoly'].forEach(s => $(s).setAttribute('aria-pressed', 'false'));
+    showEmpty(); draw();
+    if (up && small.matches && !isUp()) height(OPEN_H);
+  }
+  function penCancel() { if (!pen) return; const edit = pen.mode === 'edit'; penStop(); toast(edit ? 'Edit cancelled' : 'Drawing cancelled'); }
+  function penUndo() {
+    if (!pen) return;
+    if (pen.mode === 'edit') { const r = pen.log.pop(); if (r) pen.pts.splice(r.i, 0, r.p); } else pen.pts.pop();
+    penRender();
+  }
+  function penRemove(i) {
+    const min = pen.closed ? 3 : 2;
+    if (pen.pts.length <= min) return toast(`${pen.closed ? 'A boundary' : 'A track'} needs at least ${min} points.`);
+    pen.log.push({ i, p: pen.pts.splice(i, 1)[0] }); penRender();
+  }
+  function penFinish() {
+    if (!pen) return; const { mode, pts } = pen, poly = mode === 'polygon';
+    if (mode === 'edit') {
+      const id = pen.id, n = pen.log.length;
+      if (!S.tracks.some(t => t.id === id)) { penStop(); return toast('That track is no longer in the list, so nothing was changed.'); }
+      if (!n) { penStop(); return toast('No points were removed.'); }
+      snap(); S.tracks = S.tracks.map(t => t.id === id ? { ...t, pts } : t); penStop(); render();
+      return toast(`Removed ${plural(n, 'point')} from the track`, true);
+    }
+    if (pts.length < (poly ? 3 : 2)) return toast(poly ? 'A polygon needs at least 3 points.' : 'A track needs at least 2 points.');
+    const base = poly ? 'Drawn polygon' : 'Drawn track', name = `${base} ${nextNum(base)}`;
+    snap(); S.tracks = S.tracks.concat([{ id: seq++, name, src: '', on: true, held: null, closed: poly, holes: [], pts }]);
+    penStop(); tab('tracks', true); render(); toast(`Added ${name}`, true);
+  }
+  map.on('click', e => { if (!pen || pen.mode === 'edit') return; const p = e.latlng.wrap(); pen.pts.push([p.lat, p.lng]); penRender(); });
+  // Rubber band from the last point to the pointer (mouse only; touch has no hover).
+  map.on('mousemove', e => { if (pen && pen.mode !== 'edit' && pen.pts.length) rubber.setLatLngs([pen.pts[pen.pts.length - 1], e.latlng]); });
+  map.on('mouseout', () => rubber.setLatLngs([]));
+  $('#dtrack').onclick = $('#mtrack').onclick = () => penStart('track');
+  $('#dpoly').onclick = $('#mpoly').onclick = () => penStart('polygon');
+  $('#dundo').onclick = penUndo; $('#dfinish').onclick = penFinish; $('#dcancel').onclick = penCancel;
   /* ---------- Export ---------- */
   $('#title').oninput = e => { S.title = e.target.value; save(); };
   async function output(id, share, hint = '') {
@@ -349,7 +472,7 @@
   $('#about').onclick = () => { const d = $('#dlg'); if (!d.open) d.showModal(); };
   setTheme(); setLayer(S.set.layer); tab(TABS.includes(S.set.tab) ? S.set.tab : 'tracks'); if (!S.tracks.length && !S.points.length && small.matches) height(0);
   render();
-    if ('serviceWorker' in navigator && !local) {
+  if ('serviceWorker' in navigator && !local) {
     const had = !!navigator.serviceWorker.controller; // false on the very first visit, so no "new version" toast then
     navigator.serviceWorker.register('sw.js').catch(err => console.warn('Offline mode unavailable:', err));
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) toast('A new version is ready. Reload to use it.'); });

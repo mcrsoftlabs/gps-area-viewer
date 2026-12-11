@@ -47,6 +47,13 @@
     <button data-layer="sat">Satellite</button><button data-layer="osm">Streets</button><button data-layer="topo">Terrain</button>
   </div>
   <p id="tilemsg" hidden>The map background isn&rsquo;t loading. Your tracks and measurements still work.</p>
+  <div id="drawbar" role="group" aria-label="Drawing tools" hidden>
+    <div class="top">
+      <div class="seg" role="group" aria-label="Shape"><button type="button" id="mtrack" aria-pressed="true">Track</button><button type="button" id="mpoly" aria-pressed="false">Polygon</button></div>
+      <p id="drawmsg" aria-live="polite"></p>
+    </div>
+    <div class="row"><button type="button" class="btn" id="dundo">Undo point</button><button type="button" class="main" id="dfinish">Finish</button><button type="button" class="btn" id="dcancel">Cancel</button></div>
+  </div>
   <section id="empty">
     <noscript><p class="hint err">GPS Area Viewer needs JavaScript. Turn it on for this page and reload.</p></noscript>
     <h2>Open a GPS file to measure it</h2>
@@ -78,6 +85,11 @@
         <label class="line"><span>Reject boundaries that cross themselves</span><input type="checkbox" class="sw" id="validate" role="switch"></label>
         <button class="main wide" id="join">Join selected tracks</button>
       </div>
+      <div class="tool">
+        <h2>Draw on the map</h2>
+        <p>Tap the map to place points, then choose Finish. You can still pan and zoom between taps.</p>
+        <div class="row"><button type="button" class="btn" id="dtrack" aria-pressed="false">Draw track</button><button type="button" class="btn" id="dpoly" aria-pressed="false">Draw polygon</button></div>
+      </div>
       <label class="line"><span>Merge segments on import<small>Applies to the next file you open</small></span><input type="checkbox" class="sw" id="merge" role="switch"></label>
     </section>
     <section role="tabpanel" id="p-measure" aria-labelledby="t-measure" hidden>
@@ -95,8 +107,12 @@
         <div class="row"><button class="main" id="addpt">Add point</button><button type="button" class="btn" id="find">Find on map</button><button type="button" class="btn" id="here">Use my location</button></div>
       </form>
       <label class="line"><span>Show point names on map</span><input type="checkbox" class="sw" id="names" role="switch"></label>
+      <div id="pointbar" hidden>
+        <div class="row"><button type="button" class="btn" id="pall">Select all</button><button type="button" class="btn danger" id="prm">Remove selected</button></div>
+        <div class="row"><button type="button" class="btn" id="ptrack">Join into track</button><button type="button" class="btn" id="ring">Join into boundary</button></div>
+        <p class="note">Tick points in the list. They join in the order you tick them.</p>
+      </div>
       <div id="points"></div>
-      <div class="row"><button class="btn" id="ring">Make a boundary from these points</button></div>
     </section>
     <section role="tabpanel" id="p-export" aria-labelledby="t-export" hidden>
       <h2>Export</h2>
