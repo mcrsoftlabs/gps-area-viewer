@@ -225,20 +225,11 @@
     $('#formats').append(el('div', { className: 'fmt' }, el('span', { textContent: label }), sh, sv));
   }
   const has = () => S.points.length > 0 || S.tracks.some(t => t.on), title = () => S.title.trim() || 'GPS_Area_Viewer';
+  // render() calls this on every change whichever tab is open, so #clear (now in the header) always follows the data.
   function renderExport() {
     $$('#formats button').forEach(b => b.disabled = !has()); if (document.activeElement !== $('#title')) $('#title').value = title();
-    const b = G.bounds(S.tracks.filter(t => t.on).map(t => t.pts).concat([S.points.map(w => w.p)])), e = $('#earth'), en = $('#earthnote');
-    e.hidden = !b; if (en) en.hidden = !b; // the guard keeps an older cached index.html from breaking render()
     $('#clear').hidden = !S.tracks.length && !S.points.length;
-    if (b) e.href = `https://earth.google.com/web/@${((b.s + b.n) / 2).toFixed(6)},${((b.w + b.e) / 2).toFixed(6)},0a,${Math.round(Math.max(600, 1.8 * G.dist([b.s, b.w], [b.n, b.e])))}d,35y,0h,0t,0r`;
   }
-  // The link itself opens Google Earth in a new tab. This also saves a KML of the same data, because Earth Web
-  // cannot take geometry from a URL. No preventDefault, so the browser still follows the link.
-  $('#earth').addEventListener('click', () => {
-    if (!has()) return;
-    output('kml', false, '. In Google Earth choose Projects > Import KML file.')
-      .catch(x => toast(x.message || 'The KML did not save. Try again.'));
-  });
   function renderLists() { renderTracks(); renderPoints(); }
   function render() { renderRead(); renderLists(); renderExport(); draw(); $('#empty').hidden = S.tracks.length + S.points.length > 0 || dismissed; $('#undo').disabled = !past.length; save(); }
   let dismissed = false;
