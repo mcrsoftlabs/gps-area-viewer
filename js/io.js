@@ -7,12 +7,15 @@
   const all = (el, tag) => [...el.getElementsByTagNameNS('*', tag)];
   const child = (el, tag) => [...el.children].find(c => c.localName === tag);
   const text = (el, tag) => { const c = child(el, tag); return c ? c.textContent.trim() : ''; };
-
   function xml(str) {
-    str = str.replace(/^﻿/, '').trim();
+    // Drop the byte-order mark and control characters, which XML 1.0 forbids and some devices write.
+    str = str.replace(/^\uFEFF/, '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim();
     const parse = s => { const d = new DOMParser().parseFromString(s, 'application/xml'); return d.getElementsByTagName('parsererror').length ? null : d; };
+    // A bare "&" (as in <name>Fish & Game</name>) is not valid XML. Escape every "&" that does not start a real entity.
+    const amp = s => s.replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[\da-fA-F]+);)/g, '&amp;');
     // Some devices write prefixes they never declare. Retry without prefixes.
-    const d = parse(str) || parse(str.replace(/<(\/?)[\w.-]+:([\w.-]+)/g, '<$1$2').replace(/\s[\w.-]+:[\w.-]+\s*=\s*("[^"]*"|'[^']*')/g, ''));
+    const bare = s => s.replace(/<(\/?)[\w.-]+:([\w.-]+)/g, '<$1$2').replace(/\s[\w.-]+:[\w.-]+\s*=\s*("[^"]*"|'[^']*')/g, '');
+    const d = parse(str) || parse(amp(str)) || parse(bare(str)) || parse(bare(amp(str)));
     if (!d) throw new Error('The file is damaged or is not valid XML.');
     return d;
   }
@@ -29,7 +32,6 @@
     if (merge && list.length > 1) list = [[].concat(...list)];
     list.forEach((pts, i) => out.tracks.push({ name: list.length > 1 ? `${name} (${i + 1})` : name, pts, holes: [], closed: closedLine(pts) }));
   }
-
   function gpx(doc, merge) {
     const out = { tracks: [], points: [] };
     const pt = e => [parseFloat(e.getAttribute('lat')), parseFloat(e.getAttribute('lon'))];
@@ -38,7 +40,6 @@
     all(doc, 'rte').forEach((t, i) => segs(out, text(t, 'name') || `Route ${i + 1}`, [all(t, 'rtept').map(pt)], merge));
     return out;
   }
-
   function kml(doc, merge) {
     const out = { tracks: [], points: [] };
     const coords = el => { const c = all(el, 'coordinates')[0]; return c ? c.textContent.trim().replace(/\s*,\s*/g, ',').split(/\s+/).map(s => { const v = s.split(','); return [parseFloat(v[1]), parseFloat(v[0])]; }).filter(ok) : []; };
@@ -55,7 +56,6 @@
     });
     return out;
   }
-
   /* Garmin MapSource / BaseCamp database: length-prefixed records after a signature. */
   function gdb(buf, merge) {
     const b = new Uint8Array(buf), v = new DataView(buf), out = { tracks: [], points: [] };
@@ -91,17 +91,18 @@
     }
     return out;
   }
-
   async function read(name, buf, merge) {
     const ext = name.split('.').pop().toLowerCase(), b = new Uint8Array(buf);
     let r;
     if (b[0] === 0x4d && b[1] === 0x73 && b[2] === 0x52 || ext === 'gdb') r = gdb(buf, merge);
     else if (b[0] === 0x50 && b[1] === 0x4b) {
+      if (!Zip()) throw new Error('JSZip is not loaded. Check vendor/jszip.js.');
       let z; try { z = await Zip().loadAsync(buf); } catch (e) { throw new Error('The KMZ file is damaged and cannot be opened.'); }
-      const f = Object.values(z.files).filter(f => !f.dir && /\.kml$/i.test(f.name));
+      // Ignore the resource-fork copies that macOS adds (__MACOSX/ and ._ files). They are not real KML.
+      const f = Object.values(z.files).filter(f => !f.dir && /\.kml$/i.test(f.name) && !/(^|\/)(__MACOSX\/|\._)/.test(f.name));
       if (!f.length) throw new Error('There is no KML inside this archive.');
       r = { tracks: [], points: [] };
-      const main = f.find(x => /^doc\.kml$/i.test(x.name));
+      const main = f.find(x => /^doc\.kml$/i.test(x.name)) || f.find(x => !x.name.includes('/'));
       for (const x of main ? [main] : f) { const k = kml(xml(decode(await x.async('arraybuffer'))), merge); r.tracks.push(...k.tracks); r.points.push(...k.points); }
     } else {
       if (!/^(gpx|kml|xml)$/.test(ext) && b[0] !== 0x3c && b[0] !== 0xef) throw new Error('Use a GPX, KML, KMZ or Garmin GDB file.');
@@ -112,21 +113,22 @@
     if (!r.tracks.length && !r.points.length) throw new Error('No tracks, boundaries or points were found in it.');
     return r;
   }
-
-  const esc = s => String(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+  // Strip characters XML 1.0 cannot hold (control characters and the U+FFFE/U+FFFF noncharacters), then escape markup.
+  const esc = s => String(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\uFFFE\uFFFF]/g, '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
   function toKML(title, tracks, points) {
-    const c = p => `${+p[1].toFixed(8)},${+p[0].toFixed(8)},0`, rg = r => `<LinearRing><coordinates>${r.concat([r[0]]).map(c).join(' ')}</coordinates></LinearRing>`;
+    // toFixed then trim zeros: String(+x) would turn tiny values such as 1e-7 into exponent notation, which KML readers reject.
+    const f = x => x.toFixed(8).replace(/\.?0+$/, '').replace(/^-0$/, '0');
+    const c = p => `${f(p[1])},${f(p[0])},0`, rg = r => `<LinearRing><coordinates>${r.concat([r[0]]).map(c).join(' ')}</coordinates></LinearRing>`;
     return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${esc(title)}</name>
 <Style id="b"><LineStyle><color>ff6a00d6</color><width>3</width></LineStyle><PolyStyle><color>336a00d6</color></PolyStyle></Style>
 <Style id="o"><LineStyle><color>ff00d4ff</color><width>3</width></LineStyle></Style>
 ${tracks.map(t => `<Placemark><name>${esc(t.name)}</name><styleUrl>#${t.closed ? 'b' : 'o'}</styleUrl>${t.closed
-      ? `<Polygon><tessellate>1</tessellate><outerBoundaryIs>${rg(Geo.ring(t.pts))}</outerBoundaryIs>${(t.holes || []).map(h => `<innerBoundaryIs>${rg(h)}</innerBoundaryIs>`).join('')}</Polygon>`
+      ? `<Polygon><tessellate>1</tessellate><outerBoundaryIs>${rg(Geo.ring(t.pts))}</outerBoundaryIs>${(t.holes || []).map(h => `<innerBoundaryIs>${rg(Geo.ring(h))}</innerBoundaryIs>`).join('')}</Polygon>`
       : `<LineString><tessellate>1</tessellate><coordinates>${t.pts.map(c).join(' ')}</coordinates></LineString>`}</Placemark>`).join('\n')}
 ${points.map(w => `<Placemark><name>${esc(w.name)}</name><Point><coordinates>${c(w.p)}</coordinates></Point></Placemark>`).join('\n')}
 </Document></kml>`;
   }
   const toKMZ = (title, t, p) => { const z = new (Zip())(); z.file('doc.kml', toKML(title, t, p)); return z.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }); };
-
   const PRJ = 'GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]]';
   function clip(s, n) { const e = new TextEncoder(); let u = e.encode(s); while (u.length > n) { s = [...s].slice(0, -1).join(''); u = e.encode(s); } return u; }
   function dbf(fields, rows) {
@@ -135,7 +137,8 @@ ${points.map(w => `<Placemark><name>${esc(w.name)}</name><Point><coordinates>${c
     v.setUint32(4, rows.length, true); v.setUint16(8, hl, true); v.setUint16(10, rl, true);
     fields.forEach((f, i) => { const o = 32 + 32 * i; b.set(clip(f[0], 10), o); b[o + 11] = f[1].charCodeAt(0); b[o + 16] = f[2]; b[o + 17] = f[3]; });
     b[hl - 1] = 13;
-    rows.forEach((r, i) => { let o = hl + rl * i + 1; fields.forEach((f, j) => { const s = f[1] === 'N' ? r[j].toFixed(f[3]).padStart(f[2]) : r[j]; b.set(clip(s, f[2]), o); o += f[2]; }); });
+    // A numeric field that is not a finite number is written as blanks (a null value in DBF).
+    rows.forEach((r, i) => { let o = hl + rl * i + 1; fields.forEach((f, j) => { const s = f[1] === 'N' ? (Number.isFinite(r[j]) ? r[j].toFixed(f[3]).padStart(f[2]) : '') : r[j]; b.set(clip(s, f[2]), o); o += f[2]; }); });
     b[b.length - 1] = 26;
     return b;
   }
@@ -166,18 +169,19 @@ ${points.map(w => `<Placemark><name>${esc(w.name)}</name><Point><coordinates>${c
   }
   function toSHP(title, tracks, points, method) {
     const z = new (Zip())(), name = ['NAME', 'C', 120, 0];
+    // File names inside the zip: remove characters that are illegal on Windows or in zip paths.
+    const base = String(title).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim() || 'GPS_Area_Viewer';
     const add = (suffix, type, shapes, fields, rows) => {
       if (!shapes.length) return;
-      const [a, b] = shp(type, shapes), f = `${title} ${suffix}`;
+      const [a, b] = shp(type, shapes), f = `${base} ${suffix}`;
       z.file(f + '.shp', a); z.file(f + '.shx', b); z.file(f + '.dbf', dbf(fields, rows)); z.file(f + '.prj', PRJ); z.file(f + '.cpg', 'UTF-8');
     };
     const pg = tracks.filter(t => t.closed), ln = tracks.filter(t => !t.closed), m = t => Geo.measureTrack(t, t.closed, method);
-    add('boundaries', 5, pg.map(t => [wind(Geo.ring(t.pts), true), ...(t.holes || []).map(h => wind(h, false))]), [name, ['AREA_HA', 'N', 18, 4], ['PERIM_M', 'N', 18, 2]], pg.map(t => [t.name, m(t).area / 1e4, m(t).len]));
+    add('boundaries', 5, pg.map(t => [wind(Geo.ring(t.pts), true), ...(t.holes || []).map(h => wind(Geo.ring(h), false))]), [name, ['AREA_HA', 'N', 18, 4], ['PERIM_M', 'N', 18, 2]], pg.map(t => { const q = m(t); return [t.name, q.area / 1e4, q.len]; }));
     add('paths', 3, ln.map(t => [t.pts]), [name, ['LENGTH_M', 'N', 18, 2]], ln.map(t => [t.name, m(t).len]));
     add('points', 1, points.map(w => w.p), [name], points.map(w => [w.name]));
     return z.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
   }
-
   /* A one-page A4 PDF around a JPEG. Drawing the sheet as an image keeps Malayalam
      and other scripts correct without embedding fonts. */
   function toPDF(jpeg, w, h, landscape, title) {

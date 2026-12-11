@@ -2,29 +2,59 @@
   'use strict';
   const G = window.Geo, $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
   const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e; };
-  const icon = id => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), u = document.createElementNS('http://www.w3.org/2000/svg', 'use'); u.setAttribute('href', '#i-' + id); s.append(u); return s; };
+  const icon = id => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), u = document.createElementNS('http://www.w3.org/2000/svg', 'use'); u.setAttribute('href', '#i-' + id); s.setAttribute('aria-hidden', 'true'); s.append(u); return s; };
   const small = matchMedia('(max-width:820px) and (min-height:481px),(max-width:559px)');
   const local = location.protocol === 'file:';
-
   /* ---------- State ---------- */
   const S = { tracks: [], points: [], title: '', view: null, set: { method: 'geodesic', ua: 'ha', ud: 'km', tol: 20, validate: true, merge: true, close: false, names: true, layer: 'sat', tab: 'tracks' } };
   const past = []; let seq = 1, openRow = null, saveFailed = false;
-  try { const o = JSON.parse(localStorage.getItem('gav-work') || 'null'); if (o && Array.isArray(o.tracks) && Array.isArray(o.points)) { Object.assign(S, o, { set: { ...S.set, ...o.set } }); seq = 1 + Math.max(0, ...S.tracks.concat(S.points).map(t => t.id || 0)); } } catch (e) { /* start fresh */ }
+  /* Anything read back from localStorage is untrusted: rebuild it field by field. */
+  const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const okPt = p => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]);
+  const okRing = r => Array.isArray(r) && r.length >= 3 && r.every(okPt);
+  const goodView = v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite) && Math.abs(v[0]) <= 90 && v[2] >= 0 && v[2] <= 21;
+  function sane(o) {
+    const s = o.set && typeof o.set === 'object' ? o.set : {}, set = { ...S.set };
+    if (own(G.METHODS, s.method)) set.method = s.method;
+    if (own(G.AREA, s.ua)) set.ua = s.ua;
+    if (own(G.DIST, s.ud)) set.ud = s.ud;
+    if (Number.isFinite(s.tol) && s.tol > 0 && s.tol <= 5000) set.tol = s.tol;
+    for (const k of ['validate', 'merge', 'close', 'names']) if (typeof s[k] === 'boolean') set[k] = s[k];
+    if (typeof s.layer === 'string') set.layer = s.layer; // checked against LAYERS below
+    if (typeof s.tab === 'string') set.tab = s.tab;       // checked against TABS below
+    const tracks = (Array.isArray(o.tracks) ? o.tracks : [])
+      .filter(t => t && typeof t === 'object' && Array.isArray(t.pts) && t.pts.length >= 2 && t.pts.every(okPt))
+      .map(t => ({ ...t, id: seq++, name: String(t.name || 'Track'), src: typeof t.src === 'string' ? t.src : '', on: t.on !== false, held: typeof t.held === 'string' && t.held ? t.held : null, closed: t.closed === true, holes: (Array.isArray(t.holes) ? t.holes : []).filter(okRing) }));
+    const points = (Array.isArray(o.points) ? o.points : [])
+      .filter(w => w && typeof w === 'object' && okPt(w.p))
+      .map(w => ({ ...w, id: seq++, name: String(w.name || 'Point'), p: w.p }));
+    return { tracks, points, set, view: goodView(o.view) ? o.view : null, title: typeof o.title === 'string' ? o.title : '' };
+  }
+  try { const o = JSON.parse(localStorage.getItem('gav-work') || 'null'); if (o && Array.isArray(o.tracks) && Array.isArray(o.points)) Object.assign(S, sane(o)); } catch (e) { /* start fresh */ }
+  try { const v = JSON.parse(localStorage.getItem('gav-view') || 'null'); if (goodView(v)) S.view = v; } catch (e) { /* default view */ }
   let timer; const save = () => { clearTimeout(timer); timer = setTimeout(saveNow, 300); };
+  /* The map position has its own small key, so panning never rewrites the whole project. */
+  let vt; const saveView = () => { clearTimeout(vt); vt = setTimeout(writeView, 300); };
+  function writeView() { try { if (S.view) localStorage.setItem('gav-view', JSON.stringify(S.view)); } catch (e) { /* not kept */ } }
   function saveNow() {
-    try { localStorage.setItem('gav-work', JSON.stringify({ ...S, tracks: S.tracks.map(t => ({ ...t, pts: t.pts.map(p => [+p[0].toFixed(8), +p[1].toFixed(8)]) })) })); saveFailed = false; }
-    catch (e) { if (!saveFailed) toast('This work is too large to keep after you close the page. Export it before you leave.'); saveFailed = true; }
+    writeView();
+    try { localStorage.setItem('gav-work', JSON.stringify({ ...S, view: undefined, tracks: S.tracks.map(t => ({ ...t, pts: t.pts.map(p => [+p[0].toFixed(8), +p[1].toFixed(8)]) })) })); saveFailed = false; }
+    catch (e) {
+      // Drop the old save, so an older, smaller copy cannot bring back work the user already deleted.
+      try { localStorage.removeItem('gav-work'); } catch (x) { /* ignore */ }
+      if (!saveFailed) toast('This work is too large to keep after you close the page. Export it before you leave.'); saveFailed = true;
+    }
   }
   addEventListener('pagehide', saveNow);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveNow(); });
   const snap = () => { past.push({ tracks: S.tracks, points: S.points, title: S.title }); if (past.length > 30) past.shift(); };
   function undo() { const p = past.pop(); if (p) { Object.assign(S, p); render(); toast('Undone'); } }
-
   let tt; function toast(msg, canUndo) {
     const t = $('#toast'); t.firstElementChild.textContent = msg; t.lastElementChild.hidden = !canUndo; t.classList.add('on');
+    const lv = $('#live'); if (lv) { lv.textContent = ''; setTimeout(() => { lv.textContent = msg; }, 60); }
     clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), canUndo || msg.length > 60 ? 7000 : 3500);
   }
   $('#toast button').onclick = () => { undo(); };
-
   /* ---------- Measuring ---------- */
   const cache = new WeakMap(), virtual = t => S.set.close && !t.closed && !t.held && t.pts.length > 2, shut = t => t.closed || virtual(t);
   function m(t) {
@@ -32,28 +62,27 @@
     return c[k] || (c[k] = G.measureTrack(t, shut(t), S.set.method));
   }
   function crosses(t) { let c = cache.get(t); if (!c) cache.set(t, c = {}); return 'x' in c ? c.x : (c.x = G.selfIntersects(t.pts)); }
-  const fmt = (v, [, u, k]) => { v /= k; const d = /ft|^m$|m²|cents/.test(u) ? (v < 1000 ? 1 : 0) : u === 'km²' ? 4 : 3; return v.toLocaleString('en-IN', { minimumFractionDigits: v ? Math.min(d, v >= 1000 ? 2 : d) : 0, maximumFractionDigits: v >= 1000 ? Math.min(d, 2) : d }); };
+  const fmt = (v, [, u, k]) => { v /= k; const d = /^(m|m\u00B2|ft|ft\u00B2|cents)$/.test(u) ? (v < 1000 ? 1 : 0) : u === 'km\u00B2' ? 4 : 3; return v.toLocaleString('en-IN', { minimumFractionDigits: v ? Math.min(d, v >= 1000 ? 2 : d) : 0, maximumFractionDigits: v >= 1000 ? Math.min(d, 2) : d }); };
   const fa = v => `${fmt(v, G.AREA[S.set.ua])} ${G.AREA[S.set.ua][1]}`, fd = v => `${fmt(v, G.DIST[S.set.ud])} ${G.DIST[S.set.ud][1]}`;
   const plural = (n, s, p) => `${n} ${n === 1 ? s : p || s + 's'}`;
   function totals() {
     const on = S.tracks.filter(t => t.on), b = on.filter(shut), o = on.filter(t => !shut(t)), sum = (l, k) => l.reduce((a, t) => a + m(t)[k], 0);
     return { on, b, o, area: sum(b, 'area'), perim: sum(b, 'len'), open: sum(o, 'len') };
   }
-
   /* ---------- Map ---------- */
   const esri = n => `https://server.arcgisonline.com/ArcGIS/rest/services/${n}/MapServer/tile/{z}/{y}/{x}`;
-  const osmLink = '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors';
+  const osmLink = '\u00A9 <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors';
   const LAYERS = {
     sat: { url: esri('World_Imagery'), max: 18, credit: 'Imagery: Esri, Maxar, Earthstar Geographics', html: 'Imagery: Esri, Maxar, Earthstar Geographics' },
-    osm: { url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', max: 19, credit: '© OpenStreetMap contributors', html: osmLink, dim: 1 },
-    topo: { url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', sub: 'abc', max: 17, credit: '© OpenStreetMap contributors, SRTM. Style © OpenTopoMap (CC-BY-SA)', html: osmLink + ', SRTM. Style © <a href="https://opentopomap.org" target="_blank" rel="noopener">OpenTopoMap</a> (CC-BY-SA)', dim: 1 }
+    osm: { url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', max: 19, credit: '\u00A9 OpenStreetMap contributors', html: osmLink, dim: 1 },
+    topo: { url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', sub: 'abc', max: 17, credit: '\u00A9 OpenStreetMap contributors, SRTM. Style \u00A9 OpenTopoMap (CC-BY-SA)', html: osmLink + ', SRTM. Style \u00A9 <a href="https://opentopomap.org" target="_blank" rel="noopener">OpenTopoMap</a> (CC-BY-SA)', dim: 1 }
   };
   // OpenStreetMap refuses tiles to pages opened straight from disk, which send no referrer.
   if (local) {
     LAYERS.osm = { url: esri('World_Street_Map'), max: 18, credit: 'Map: Esri and contributors', html: 'Map: Esri and contributors', dim: 1 };
     LAYERS.topo = { url: esri('World_Topo_Map'), max: 18, credit: 'Map: Esri and contributors', html: 'Map: Esri and contributors', dim: 1 };
   }
-  if (!LAYERS[S.set.layer]) S.set.layer = 'sat';
+  if (!own(LAYERS, S.set.layer)) S.set.layer = 'sat';
   const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
   const map = L.map('map', { zoomControl: false, preferCanvas: true, zoomAnimation: !calm, fadeAnimation: !calm, maxZoom: 21 });
   map.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');
@@ -61,7 +90,9 @@
     const d = L.DomUtil.create('div', 'leaflet-bar');
     for (const [label, id, fn] of [['Fit everything on the map', 'fit', () => fit()], ['Show my location', 'me', () => here(p => ping(p, 'You are here'))]]) {
       const a = el('a', { href: '#', title: label }, icon(id)); a.setAttribute('role', 'button'); a.setAttribute('aria-label', label);
-      L.DomEvent.on(a, 'click', L.DomEvent.stop).on(a, 'click', fn); d.append(a);
+      L.DomEvent.on(a, 'click', L.DomEvent.stop).on(a, 'click', fn);
+      a.addEventListener('keydown', e => { if (e.key === ' ') { e.preventDefault(); fn(); } }); // role=button must also answer to Space
+      d.append(a);
     }
     L.DomEvent.disableClickPropagation(d); return d;
   } });
@@ -87,7 +118,7 @@
   }
   function here(done) {
     if (!navigator.geolocation || !isSecureContext) return toast('Location needs the app to be opened from an https address.');
-    toast('Finding your location…');
+    toast('Finding your location\u2026');
     navigator.geolocation.getCurrentPosition(g => { toast(`Location found, accurate to about ${Math.round(g.coords.accuracy)} m`); done([g.coords.latitude, g.coords.longitude]); },
       e => toast(e.code === 1 ? 'Location is blocked. Allow it for this page in your browser settings.' : 'Your location could not be found. Try again with a clear view of the sky.'), { enableHighAccuracy: true, timeout: 20000 });
   }
@@ -107,7 +138,6 @@
     }
     for (const w of S.points) L.circleMarker(w.p, { radius: 6, color: '#fff', weight: 2.5, fillColor: '#0c2b23', fillOpacity: 1 }).bindTooltip(el('span', { textContent: w.name }), { permanent: S.set.names, direction: 'right', offset: [8, 0], className: 'wp' }).addTo(marks);
   }
-
   /* The neatline: alternating bars and DMS labels that follow the map */
   function neat() {
     const c = $('#neat'), F = $('#frame'), W = F.clientWidth, H = F.clientHeight, r = Math.min(devicePixelRatio || 1, 3), cs = getComputedStyle(F), v = n => parseFloat(cs.getPropertyValue(n)), t = v('--t'), l = v('--l'), b = v('--b');
@@ -116,7 +146,7 @@
     g.fillStyle = g.strokeStyle = ink; g.lineWidth = 1; g.font = '550 12px Archivo,sans-serif'; g.textAlign = 'center';
     const s = map.getSize(); if (!s.x || !s.y) return;
     const A = map.containerPointToLatLng([0, 0]), Z = map.containerPointToLatLng([s.x, s.y]), steps = [.1, .2, .5, 1, 2, 5, 10, 20, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200, 18000, 36000, 72000, 108000];
-    const pick = (span, px) => steps.find(q => q / 3600 / span * px >= 96) || 108000, text = (q, lat, st) => st >= 3600 ? `${Math.abs(Math.round(q))}°${lat ? q < 0 ? 'S' : 'N' : q < 0 ? 'W' : 'E'}` : G.dms(q, lat, st < 1 ? 1 : 0);
+    const pick = (span, px) => steps.find(q => q / 3600 / span * px >= 96) || 108000, text = (q, lat, st) => st >= 3600 ? `${Math.abs(Math.round(q))}\u00B0${lat ? q < 0 ? 'S' : 'N' : q < 0 ? 'W' : 'E'}` : G.dms(q, lat, st < 1 ? 1 : 0);
     const run = (from, to, px, lat, pos) => {
       const st = pick(Math.abs(to - from), px), half = st / 2;
       for (let i = Math.floor(Math.min(from, to) * 3600 / half); i * half / 3600 < Math.max(from, to); i++) {
@@ -130,11 +160,10 @@
     g.strokeRect(l - bar - 1.5, t - bar - 1.5, s.x + 2 * bar + 3, s.y + 2 * bar + 3); g.strokeRect(l - .5, t - .5, s.x + 1, s.y + 1);
   }
   let raf; const neatSoon = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(neat); };
-  map.on('move zoomend resize', neatSoon).on('moveend', () => { const c = map.getCenter(); S.view = [c.lat, c.lng, map.getZoom()]; save(); });
+  map.on('move zoomend resize', neatSoon).on('moveend', () => { const c = map.getCenter(); S.view = [c.lat, c.lng, map.getZoom()]; saveView(); });
   const ro = new ResizeObserver(() => { map.invalidateSize({ animate: false, pan: true }); neatSoon(); }); ro.observe($('#map'));
   matchMedia('(prefers-color-scheme:dark)').addEventListener('change', () => setTheme());
   if (document.fonts) document.fonts.ready.then(neatSoon);
-
   /* ---------- Rendering ---------- */
   function renderRead() {
     const t = totals(), line = !t.b.length && t.o.length, a = fmt(t.area, G.AREA[S.set.ua]);
@@ -152,8 +181,17 @@
     head.setAttribute('aria-expanded', open); head.onclick = () => { openRow = open ? null : o.id; renderLists(); const b = $(`[data-id="${o.id}"] .nm`); if (b) b.focus({ preventScroll: true }); };
     const r = el('div', { className: 'it' + (o.on === false ? ' off' : '') }, el('div', {}, extra, head)); r.dataset.id = o.id;
     if (open) {
-      const name = el('input', { className: 'text', value: o.name }); name.setAttribute('aria-label', 'Name');
-      name.onchange = () => { const v = name.value.trim(); if (v && v !== o.name) { snap(); S[kind] = S[kind].map(x => x === o ? { ...o, name: v } : x); render(); } };
+      const name = el('input', { className: 'text', name: 'name', value: o.name }); name.setAttribute('aria-label', 'Name');
+      // Renaming updates the row in place. A full render() here would replace the Zoom/Remove buttons
+      // between mousedown and mouseup, and the first click on them would be lost.
+      name.onchange = () => {
+        const v = name.value.trim();
+        if (v && v !== o.name) {
+          snap(); const id = o.id; o = { ...o, name: v }; S[kind] = S[kind].map(x => x.id === id ? o : x);
+          head.firstChild.textContent = v; const cb = r.querySelector('.tick input'); if (cb) cb.setAttribute('aria-label', `Include ${v}`);
+          draw(); $('#undo').disabled = false; save();
+        }
+      };
       r.append(el('div', { className: 'more' }, name, el('div', { className: 'row' },
         el('button', { className: 'btn', textContent: 'Zoom to', onclick: () => fit(kind === 'tracks' ? [o.pts] : [[o.p]]) }),
         el('button', { className: 'btn danger', textContent: 'Remove', onclick: () => { snap(); S[kind] = S[kind].filter(x => x.id !== o.id); render(); toast(`Removed ${o.name}`, true); } }))));
@@ -164,7 +202,7 @@
     const box = $('#tracks'); box.textContent = '';
     if (!S.tracks.length) box.append(el('p', { className: 'none', textContent: 'Imported tracks and boundaries appear here.' }));
     for (const t of S.tracks) {
-      const c = el('input', { type: 'checkbox', checked: t.on }); c.setAttribute('aria-label', `Include ${t.name}`);
+      const c = el('input', { type: 'checkbox', name: 'include', checked: t.on }); c.setAttribute('aria-label', `Include ${t.name}`);
       c.onchange = () => { S.tracks = S.tracks.map(x => x.id === t.id ? { ...x, on: c.checked } : x); render(); const n = $(`[data-id="${t.id}"] input`); if (n) n.focus({ preventScroll: true }); };
       const v = m(t), bad = shut(t) && crosses(t);
       const sub = t.held || (bad ? 'Boundary crosses itself, so the area may be wrong' : shut(t) ? `${virtual(t) ? 'Closed with a straight line' : 'Boundary'}, ${fd(v.len)} around${t.holes.length ? `, ${plural(t.holes.length, 'enclave')} removed` : ''}` : `Open path, ${t.pts.length.toLocaleString('en-IN')} points`);
@@ -195,19 +233,19 @@
   function renderLists() { renderTracks(); renderPoints(); }
   function render() { renderRead(); renderLists(); renderExport(); draw(); $('#empty').hidden = S.tracks.length + S.points.length > 0 || dismissed; $('#undo').disabled = !past.length; save(); }
   let dismissed = false;
-
   /* ---------- Import ---------- */
   function add(r, src) {
     S.tracks = S.tracks.concat(r.tracks.map(t => ({ id: seq++, src, on: true, held: null, ...t, holes: t.holes || [] }))); S.points = S.points.concat(r.points.map(w => ({ id: seq++, ...w })));
     if (!S.title) S.title = src;
   }
   async function load(files) {
-    if (!files.length) return; toast('Reading…');
+    if (!files.length) return; toast('Reading\u2026');
     const got = [], fail = [];
     for (const f of files) { try { got.push([await IO.read(f.name, await f.arrayBuffer(), S.set.merge), f.name.replace(/\.[^.]+$/, '')]); } catch (e) { fail.push(`${f.name}: ${e.message}`); } }
     if (got.length) { snap(); got.forEach(g => add(...g)); render(); fit(got.flatMap(([r]) => r.tracks.map(t => t.pts).concat([r.points.map(w => w.p)]))); }
     const nt = got.reduce((a, [r]) => a + r.tracks.length, 0), np = got.reduce((a, [r]) => a + r.points.length, 0);
-    toast(fail.length ? fail.join(' ') : `Imported ${[nt && plural(nt, 'track'), np && plural(np, 'point')].filter(Boolean).join(' and ')}`, got.length > 0);
+    const ok = `Imported ${[nt && plural(nt, 'track'), np && plural(np, 'point')].filter(Boolean).join(' and ')}`;
+    toast(fail.length ? (got.length ? ok + '. ' : '') + fail.join(' ') : ok, got.length > 0);
   }
   $('#import').onclick = $('#import2').onclick = () => $('#file').click();
   $('#file').onchange = e => { const f = [...e.target.files]; e.target.value = ''; load(f); };
@@ -223,52 +261,61 @@
     snap(); add({ tracks: [['North ridge', arc(.2, 2.3)], ['West stream', arc(4.35, 2.315)], ['South road', arc(4.362, 6.47)], ['Patrol trail', trail]].map(([name, pts]) => ({ name, pts, closed: false })), points: [{ name: 'Camp shed', p: [8.6401, 77.1578] }, { name: 'Check post', p: at(5.3, rad(5.3)) }] }, 'Sample block');
     render(); fit(); toast('Sample data, not a real boundary. Try Join selected tracks.', true);
   };
-
   /* ---------- Tools ---------- */
   $('#undo').onclick = undo;
-  addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && !/INPUT|SELECT/.test(e.target.tagName)) { e.preventDefault(); undo(); } });
+  addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key || '').toLowerCase() === 'z' && !/INPUT|SELECT/.test(e.target.tagName)) { e.preventDefault(); undo(); } });
   $('#all').onclick = () => { const on = !S.tracks.some(t => t.on); S.tracks = S.tracks.map(t => ({ ...t, on })); render(); };
   $('#rmsel').onclick = () => { const n = S.tracks.filter(t => t.on).length; snap(); S.tracks = S.tracks.filter(t => !t.on); render(); toast(`Removed ${plural(n, 'track')}`, true); };
   $('#clear').onclick = () => { snap(); Object.assign(S, { tracks: [], points: [], title: '' }); if (pin) { pin.remove(); pin = null; } render(); toast('Everything cleared', true); };
   $('#tol').onchange = e => { const v = parseFloat(e.target.value.replace(',', '.')); if (v > 0 && v <= 5000) S.set.tol = v; else toast('Enter a gap tolerance between 0 and 5,000 metres.'); e.target.value = S.set.tol; save(); };
   $('#join').onclick = () => {
-    const r = G.join(S.tracks, S.set.tol, S.set.validate); snap(); S.tracks = r.tracks; render(); body.scrollTop = 0;
+    const r = G.join(S.tracks, S.set.tol, S.set.validate);
+    if (!r.open) return toast('Select at least one open path with two or more points to join.');
+    snap(); S.tracks = r.tracks; render(); body.scrollTop = 0;
     const say = [r.closed && `Closed ${plural(r.closed, 'boundary', 'boundaries')}`, r.joined && `Joined ${plural(r.joined, 'longer open path')}`, r.held && `${plural(r.held, 'path')} left open`].filter(Boolean).join('. ');
     toast(say + '.' + (r.crossed ? ' A boundary that crosses itself was not closed.' : ''), true);
   };
   for (const k of ['validate', 'merge', 'close', 'names']) { const i = $('#' + k); i.checked = S.set[k]; i.onchange = () => { S.set[k] = i.checked; render(); }; }
   $('#tol').value = S.set.tol;
-  for (const [id, src] of [['ua', G.AREA], ['ud', G.DIST]]) { const s = $('#' + id); for (const k in src) s.append(el('option', { value: k, textContent: src[k][1], title: src[k][0] })); s.value = S.set[id]; s.onchange = () => { S.set[id] = s.value; render(); }; }
+  // Units only change the numbers on screen, so skip the map redraw.
+  for (const [id, src] of [['ua', G.AREA], ['ud', G.DIST]]) { const s = $('#' + id); for (const k in src) s.append(el('option', { value: k, textContent: src[k][1], title: src[k][0] })); s.value = S.set[id]; s.onchange = () => { S.set[id] = s.value; renderRead(); renderLists(); renderExport(); save(); }; }
   for (const k in G.METHODS) { const i = el('input', { type: 'radio', name: 'method', value: k, checked: S.set.method === k, onchange: () => { S.set.method = k; render(); } }); $('#methods').append(el('label', { className: 'opt' }, i, el('span', { textContent: G.METHODS[k].name }, el('small', { textContent: G.METHODS[k].note })))); }
-
   const boxes = a => $$(`.dms[data-axis=${a}] input`), hem = a => $(`.dms[data-axis=${a}] .hem`);
   const HEM = { N: 'north', S: 'south', E: 'east', W: 'west' }, setHem = (b, h) => { b.textContent = h; b.setAttribute('aria-label', 'Hemisphere: ' + HEM[h]); };
+  // Give every DMS box a name (lat-deg, lat-min, lat-sec, lon-deg, ...), so browsers do not flag them as unnamed form fields.
+  ['lat', 'lon'].forEach(a => boxes(a).forEach((b, j) => { if (!b.name) b.name = `${a}-${['deg', 'min', 'sec'][j]}`; }));
   const msg = (s, err) => { $('#cmsg').textContent = s; $('#cmsg').classList.toggle('err', !!err); };
   function fill(p) { ['lat', 'lon'].forEach((a, i) => { const d = G.dmsParts(p[i], 2); boxes(a).forEach((b, j) => b.value = j === 2 ? +d[2].toFixed(2) : d[j]); setHem(hem(a), i ? p[1] < 0 ? 'W' : 'E' : p[0] < 0 ? 'S' : 'N'); }); msg('You can paste a full coordinate into any box.'); }
   function coord() {
-    const part = a => { const v = boxes(a).map(b => b.value.trim().replace(',', '.')); if (!v[0]) return null; if (v.some(x => x && !/^\d+(\.\d*)?$|^\.\d+$/.test(x))) return null; return v.map(x => String(+x || 0)).join(' ') + ' ' + hem(a).textContent; };
+    // toFixed keeps tiny values like 1e-7 from turning into exponent notation that the parser cannot read.
+    const part = a => { const v = boxes(a).map(b => b.value.trim().replace(',', '.')); if (!v[0]) return null; if (v.some(x => x && !/^\d+(\.\d*)?$|^\.\d+$/.test(x))) return null; return v.map(x => (+x || 0).toFixed(10)).join(' ') + ' ' + hem(a).textContent; };
     const a = part('lat'), b = part('lon'), p = a && b && G.parseCoord(`${a} ${b}`);
     if (!p) msg(a && b ? 'Check the values: minutes and seconds go up to 59, latitude to 90, longitude to 180.' : 'Enter degrees for both latitude and longitude, using numbers only.', true); else msg('You can paste a full coordinate into any box.');
     return p;
   }
   $$('.hem').forEach(b => b.onclick = () => setHem(b, { N: 'S', S: 'N', E: 'W', W: 'E' }[b.textContent]));
-  $$('.dms input').forEach(i => i.addEventListener('paste', e => { const s = (e.clipboardData || { getData: () => '' }).getData('text').trim(); if (/^\d*\.?\d*$/.test(s)) return; e.preventDefault(); const p = G.parseCoord(s); if (p) fill(p); else msg('That isn’t a coordinate. Try 8°37\'07.0"N, 77°05\'55.7"E', true); }));
+  $$('.dms input').forEach(i => i.addEventListener('paste', e => { const s = (e.clipboardData || { getData: () => '' }).getData('text').trim(); if (/^\d*[.,]?\d*$/.test(s)) return; e.preventDefault(); const p = G.parseCoord(s); if (p) fill(p); else msg('That isn\u2019t a coordinate. Try 8\u00B037\'07.0"N, 77\u00B005\'55.7"E', true); }));
+  // Default names count up from the highest "Point N" in use, so removing a point never causes a repeat.
+  const nextPoint = () => Math.max(S.points.length, ...S.points.map(w => +((/^Point (\d+)$/.exec(w.name) || [])[1]) || 0)) + 1;
   $('#coord').onsubmit = e => {
-    e.preventDefault(); const p = coord(); if (!p) return; snap(); const name = $('#pname').value.trim() || `Point ${S.points.length + 1}`;
+    e.preventDefault(); const p = coord(); if (!p) return; snap(); const name = $('#pname').value.trim() || `Point ${nextPoint()}`;
     S.points = S.points.concat([{ id: seq++, name, p }]); if (pin) { pin.remove(); pin = null; } $('#pname').value = ''; $$('.dms input').forEach(b => b.value = ''); render(); map.setView(p, Math.max(map.getZoom(), 14), { animate: !calm }); toast(`Added ${name}`, true);
   };
   $('#find').onclick = () => { const p = coord(); if (p) { dismissed = true; $('#empty').hidden = true; ping(p, $('#pname').value.trim() || 'Temporary point'); } };
   $('#here').onclick = () => here(fill);
   $('#ring').onclick = () => { snap(); S.tracks = S.tracks.concat([{ id: seq++, name: 'Boundary from points', src: '', on: true, held: null, closed: true, holes: [], pts: S.points.map(w => w.p) }]); tab('tracks', true); render(); toast('Made a boundary, joining points in list order', true); };
-
   /* ---------- Export ---------- */
   $('#title').oninput = e => { S.title = e.target.value; save(); };
   async function output(id, share) {
     const t = totals(), tr = t.on, name = title(), file = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').slice(0, 100);
-    const d = () => ({ title: name, points: S.points, area: fa(t.area), perim: fd(t.perim), openLen: t.o.length ? fd(t.open) : '', method: G.METHODS[S.set.method].name, date: new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }), tracks: tr.map(x => ({ ...x, virtual: virtual(x), value: fa(m(x).area) })) });
+    const d = () => ({ title: name, points: S.points, names: S.set.names, area: fa(t.area), perim: fd(t.perim), openLen: t.o.length ? fd(t.open) : '', method: G.METHODS[S.set.method].name, date: new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }), tracks: tr.map(x => ({ ...x, virtual: virtual(x), value: fa(m(x).area) })) });
     let data, ext = id, type, note = '';
     if (id === 'pdf') { data = await Sheet.sketch(d()); type = 'application/pdf'; }
-    else if (id === 'png') { toast('Making the map image…'); const r = await Sheet.image(d(), LAYERS[S.set.layer]); data = r.blob; type = 'image/png'; if (!r.tiles) note = ' without a map background, which could not be loaded'; }
+    else if (id === 'png') {
+      toast('Making the map image\u2026'); const r = await Sheet.image(d(), LAYERS[S.set.layer]); data = r.blob; type = 'image/png';
+      if (!r.tiles) note = ' without a map background, which could not be loaded';
+      else if (r.partial) note = ', but some map tiles did not load, so the background has gaps';
+    }
     else if (id === 'kml') { data = IO.toKML(name, tr, S.points); type = 'application/vnd.google-earth.kml+xml'; }
     else if (id === 'kmz') { data = await IO.toKMZ(name, tr, S.points); type = 'application/vnd.google-earth.kmz'; }
     else { data = await IO.toSHP(file, tr, S.points, S.set.method); type = 'application/zip'; ext = 'zip'; }
@@ -277,15 +324,16 @@
     const a = el('a', { href: URL.createObjectURL(f), download: f.name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
     toast(`Saved ${f.name}${note}`);
   }
-
   /* ---------- Panel, tabs, theme ---------- */
   const panel = $('#panel'), body = $('#body'), TABS = ['tracks', 'measure', 'points', 'export'];
+  // Open height of the bottom sheet. Browsers without dvh get the vh version.
+  const OPEN_H = window.CSS && CSS.supports && CSS.supports('height', '1dvh') ? 'clamp(150px,100dvh - 400px,34dvh)' : 'clamp(150px,100vh - 400px,34vh)';
   const height = h => { panel.style.setProperty('--h', typeof h === 'number' ? h + 'px' : h); const up = h !== 0; body.inert = !up && small.matches; $('#grip').setAttribute('aria-expanded', up); };
-  small.addEventListener('change', () => height('clamp(150px,100dvh - 400px,34dvh)'));
+  small.addEventListener('change', () => height(OPEN_H));
   const isUp = () => body.offsetHeight > 20;
   function tab(id, openPanel) {
     S.set.tab = id; for (const t of TABS) { const b = $('#t-' + t), on = t === id; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; $('#p-' + t).hidden = !on; }
-    if (openPanel && !isUp()) height('clamp(150px,100dvh - 400px,34dvh)'); save();
+    if (openPanel && !isUp()) height(OPEN_H); save();
   }
   TABS.forEach((t, i) => { const b = $('#t-' + t);
     b.onclick = () => { if (small.matches && S.set.tab === t && isUp()) height(0); else { if (S.set.tab !== t) body.scrollTop = 0; tab(t, true); } };
@@ -294,21 +342,24 @@
   grip.onpointerdown = e => { drag = { y: e.clientY, h: body.offsetHeight, moved: false }; grip.setPointerCapture(e.pointerId); };
   grip.onpointermove = e => { if (!drag) return; const dy = drag.y - e.clientY; if (Math.abs(dy) > 5) drag.moved = true; if (drag.moved) { panel.classList.add('drag'); height(Math.max(1, Math.min(innerHeight * .62, drag.h + dy))); } };
   grip.onpointerup = grip.onpointercancel = () => { panel.classList.remove('drag'); if (drag && drag.moved) { const h = body.offsetHeight; if (h < 90) height(0); grip.dataset.skip = '1'; setTimeout(() => delete grip.dataset.skip, 50); } drag = null; };
-  grip.onclick = () => { if (!grip.dataset.skip) height(isUp() ? 0 : 'clamp(150px,100dvh - 400px,34dvh)'); };
-
+  grip.onclick = () => { if (!grip.dataset.skip) height(isUp() ? 0 : OPEN_H); };
   const root = document.documentElement;
   function setTheme(next) {
-    const now = root.dataset.theme || 'auto', t = next ? { auto: 'light', light: 'dark', dark: 'auto' }[now] : now;
+    // Only 'light' and 'dark' are real overrides; anything else (a stale or edited value) means 'auto'.
+    const cur = root.dataset.theme, now = cur === 'light' || cur === 'dark' ? cur : 'auto', t = next ? { auto: 'light', light: 'dark', dark: 'auto' }[now] : now;
     if (t === 'auto') delete root.dataset.theme; else root.dataset.theme = t;
     try { if (t === 'auto') localStorage.removeItem('gav-theme'); else localStorage.setItem('gav-theme', t); } catch (e) { /* not kept */ }
     const b = $('#theme'), s = { auto: 'Theme: match device', light: 'Theme: light', dark: 'Theme: dark' }[t]; b.querySelector('use').setAttribute('href', '#i-' + t); b.title = s; b.setAttribute('aria-label', s);
-    $('meta[name=theme-color]').content = getComputedStyle(document.body).backgroundColor; neatSoon(); if (next) toast(s);
+    const bg = getComputedStyle(document.body).backgroundColor; $$('meta[name=theme-color]').forEach(m => { m.content = bg; }); neatSoon(); if (next) toast(s);
   }
   $('#theme').onclick = () => setTheme(true);
-  $('#about').onclick = () => $('#dlg').showModal();
-
+  $('#about').onclick = () => { const d = $('#dlg'); if (!d.open) d.showModal(); };
   setTheme(); setLayer(S.set.layer); tab(TABS.includes(S.set.tab) ? S.set.tab : 'tracks'); if (!S.tracks.length && !S.points.length && small.matches) height(0);
   render();
-  $('#sample').addEventListener('click', () => { if (!isUp()) height('clamp(150px,100dvh - 400px,34dvh)'); setTimeout(() => fit(), 260); });
-  if ('serviceWorker' in navigator && !local) navigator.serviceWorker.register('sw.js').catch(() => {});
+  $('#sample').addEventListener('click', () => { if (!isUp()) height(OPEN_H); setTimeout(() => fit(), 260); });
+  if ('serviceWorker' in navigator && !local) {
+    const had = !!navigator.serviceWorker.controller; // false on the very first visit, so no "new version" toast then
+    navigator.serviceWorker.register('sw.js').catch(err => console.warn('Offline mode unavailable:', err));
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) toast('A new version is ready. Reload to use it.'); });
+  }
 })();
