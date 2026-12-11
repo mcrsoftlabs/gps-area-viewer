@@ -254,13 +254,6 @@
   addEventListener('dragleave', e => { if (files(e) && --depth <= 0) { depth = 0; $('#drop').hidden = true; } });
   addEventListener('dragover', e => { if (files(e)) e.preventDefault(); });
   addEventListener('drop', e => { if (files(e)) { e.preventDefault(); depth = 0; $('#drop').hidden = true; load([...e.dataTransfer.files]); } });
-  $('#sample').onclick = () => {
-    const at = (a, r) => [8.64 + r * Math.sin(a) / 110600, 77.16 + r * Math.cos(a) / 110060], rad = a => 620 + 130 * Math.sin(2 * a + .6) + 70 * Math.sin(3 * a) + 24 * Math.sin(11 * a) + 12 * Math.sin(23 * a + 1);
-    const arc = (a, b) => Array.from({ length: 70 }, (_, i) => { const t = a + (b - a) * i / 69; return at(t, rad(t)); });
-    const trail = Array.from({ length: 40 }, (_, i) => [8.6372 + i * .00014, 77.1572 + i * .00009 + .0006 * Math.sin(i / 5)]);
-    snap(); add({ tracks: [['North ridge', arc(.2, 2.3)], ['West stream', arc(4.35, 2.315)], ['South road', arc(4.362, 6.47)], ['Patrol trail', trail]].map(([name, pts]) => ({ name, pts, closed: false })), points: [{ name: 'Camp shed', p: [8.6401, 77.1578] }, { name: 'Check post', p: at(5.3, rad(5.3)) }] }, 'Sample block');
-    render(); fit(); toast('Sample data, not a real boundary. Try Join selected tracks.', true);
-  };
   /* ---------- Tools ---------- */
   $('#undo').onclick = undo;
   addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key || '').toLowerCase() === 'z' && !/INPUT|SELECT/.test(e.target.tagName)) { e.preventDefault(); undo(); } });
@@ -356,8 +349,7 @@
   $('#about').onclick = () => { const d = $('#dlg'); if (!d.open) d.showModal(); };
   setTheme(); setLayer(S.set.layer); tab(TABS.includes(S.set.tab) ? S.set.tab : 'tracks'); if (!S.tracks.length && !S.points.length && small.matches) height(0);
   render();
-  $('#sample').addEventListener('click', () => { if (!isUp()) height(OPEN_H); setTimeout(() => fit(), 260); });
-  if ('serviceWorker' in navigator && !local) {
+    if ('serviceWorker' in navigator && !local) {
     const had = !!navigator.serviceWorker.controller; // false on the very first visit, so no "new version" toast then
     navigator.serviceWorker.register('sw.js').catch(err => console.warn('Offline mode unavailable:', err));
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) toast('A new version is ready. Reload to use it.'); });
