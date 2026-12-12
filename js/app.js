@@ -341,8 +341,9 @@
   /* ---------- Drawing and vertex editing ---------- */
   // One "pen" covers three jobs: drawing a track, drawing a polygon, and editing the vertices of an existing track.
   // pen = { mode: 'track' | 'polygon' | 'edit', pts: [[lat, lng], ...], up,
-  //   edit only: id, closed, log: [{ k: 'mv' | 'del', i, p }] (newest last), sel (selected vertex or -1),
-  //              show (indices of the dots on screen), dots (index -> marker), line / edge / fill (preview layers) }
+  //   edit only: id, closed, log: [{ k: 'mv' | 'del' | 'ins', i, p }] (newest last), sel (selected vertex or -1),
+  //              show (indices of the dots on screen), dots (index -> marker), line / edge / fill (preview layers),
+  //              mids (hollow midpoint markers, see "Insert vertices" below), quiet (time until which a click cannot insert) }
   const BLUE = '#007cc2', sketch = L.featureGroup().addTo(map), rubber = L.polyline([], { color: BLUE, weight: 2.5, dashArray: '4 6', interactive: false });
   const coarse = matchMedia('(pointer:coarse)').matches, GAP = coarse ? 18 : 10; // minimum screen distance between two edit dots
   const nextNum = base => Math.max(0, ...S.tracks.map(t => +((new RegExp('^' + base + ' (\\d+)$').exec(t.name) || [])[1]) || 0)) + 1;
@@ -353,7 +354,7 @@
     const n = pen.pts.length, edit = pen.mode === 'edit', poly = pen.mode === 'polygon', ms = shutp => G.measureTrack({ pts: pen.pts, holes: [] }, shutp, S.set.method); let s;
     if (edit) {
       s = plural(n, 'point') + (pen.show.length < n ? `, ${pen.show.length} shown` : '') + '. '
-        + (coarse ? 'Tap a point to select it. Drag the selected point to move it, or double-tap it to remove it.' : 'Drag a point to move it. Double-click a point to remove it.')
+        + (coarse ? 'Tap a point to select it. Drag the selected point to move it, or double-tap it to remove it. Tap a small hollow dot on the line to add a point.' : 'Drag a point to move it. Double-click a point to remove it. Click a line to add a point.')
         + (pen.log.length ? ` ${plural(pen.log.length, 'change')} so far.` : '');
     }
     else if (!n) s = 'Tap the map to place the first point.';
@@ -379,7 +380,7 @@
       if (i !== pen.sel && last && Math.abs(c.x - last.x) + Math.abs(c.y - last.y) < GAP) return;
       last = c; pen.show.push(i); pen.dots.set(i, L.circleMarker(p, dotStyle(i === pen.sel)).addTo(sketch));
     });
-    penBar();
+    penBar(); midRender();
   }
   function penRender() {
     sketch.clearLayers(); rubber.setLatLngs([]);
@@ -418,7 +419,9 @@
     if (gesture) return gestureEnd(true); // a vertex is mid-drag: undo just puts it back
     if (pen.mode === 'edit') {
       const r = pen.log.pop(); if (!r) return;
-      if (r.k === 'mv') pen.pts[r.i] = r.p; else pen.pts.splice(r.i, 0, r.p);
+      if (r.k === 'mv') pen.pts[r.i] = r.p;
+      else if (r.k === 'ins') pen.pts.splice(r.i, 1);
+      else pen.pts.splice(r.i, 0, r.p); // 'del'
       pen.sel = -1;
     } else pen.pts.pop();
     penRender();
@@ -426,23 +429,24 @@
   function penRemove(i) {
     const min = pen.closed ? 3 : 2;
     if (pen.pts.length <= min) return toast(`${pen.closed ? 'A boundary' : 'A track'} needs at least ${min} points.`);
-    pen.log.push({ k: 'del', i, p: pen.pts.splice(i, 1)[0] }); pen.sel = -1; penRender();
+    pen.log.push({ k: 'del', i, p: pen.pts.splice(i, 1)[0] }); pen.sel = -1; pen.quiet = Date.now() + 450; penRender();
   }
   function penFinish() {
     if (!pen) return; gestureEnd(true); const { mode, pts } = pen, poly = mode === 'polygon';
     if (mode === 'edit') {
-      const id = pen.id, mv = pen.log.filter(r => r.k === 'mv').length, del = pen.log.length - mv;
+      const id = pen.id;
       if (!S.tracks.some(t => t.id === id)) { penStop(); return toast('That track is no longer in the list, so nothing was changed.'); }
       if (!pen.log.length) { penStop(); return toast('No changes were made.'); }
+      const what = editSummary();
       snap(); S.tracks = S.tracks.map(t => t.id === id ? { ...t, pts } : t); penStop(); render();
-      return toast(`Edited the track: ${[mv && plural(mv, 'move'), del && plural(del, 'removal')].filter(Boolean).join(', ')}`, true);
+      return toast(`Edited the track: ${what}`, true);
     }
     if (pts.length < (poly ? 3 : 2)) return toast(poly ? 'A polygon needs at least 3 points.' : 'A track needs at least 2 points.');
     const base = poly ? 'Drawn polygon' : 'Drawn track', name = `${base} ${nextNum(base)}`;
     snap(); S.tracks = S.tracks.concat([{ id: seq++, name, src: '', on: true, held: null, closed: poly, holes: [], pts }]);
     penStop(); tab('tracks', true); render(); toast(`Added ${name}`, true);
   }
-  map.on('click', e => { if (!pen || pen.mode === 'edit') return; const p = e.latlng.wrap(); pen.pts.push([p.lat, p.lng]); penRender(); });
+  map.on('click', e => { if (!pen) return; if (pen.mode === 'edit') return editClick(e); const p = e.latlng.wrap(); pen.pts.push([p.lat, p.lng]); penRender(); });
   // Rubber band from the last point to the pointer (mouse only; touch has no hover).
   map.on('mousemove', e => { if (pen && pen.mode !== 'edit' && pen.pts.length) rubber.setLatLngs([pen.pts[pen.pts.length - 1], e.latlng]); });
   map.on('mouseout', () => rubber.setLatLngs([]));
@@ -461,6 +465,7 @@
     return best;
   }
   function applyMove() {
+    midHide();
     const g = gesture; if (!g) return; g.raf = 0; if (!g.next) return;
     const ll = map.containerPointToLatLng(g.next.add(g.off)).wrap(); g.next = null;
     pen.pts[g.i] = [Math.max(-85, Math.min(85, ll.lat)), ll.lng];
@@ -501,6 +506,76 @@
     gestureEnd(false); if (!g.moved && g.i >= 0) tap(g.i);
   });
   mapEl.addEventListener('pointercancel', e => { if (gesture && e.pointerId === gesture.id) gestureEnd(true); });
+  /* Insert vertices (edit mode only). A vertex dot always wins over a segment, so moving and deleting work as before.
+     Mouse: a clean click (pointer moved 6 px or less) on a line between two visible dots inserts a point there.
+     Touch or pen: a tap on a line does nothing; tapping one of the small hollow midpoint markers inserts a point.
+     Markers appear only on segments whose two ends both have a dot and that are long enough on screen, at most MAXMID of them.
+     A thinned (zoomed-out) track never inserts between hidden vertices: the user is asked to zoom in. */
+  const MAXMID = 400, MIDSTYLE = { radius: coarse ? 6 : 5, color: BLUE, weight: 2, fillColor: '#fff', fillOpacity: 1, interactive: false };
+  let ptype = 'mouse', down = null;
+  mapEl.addEventListener('pointerdown', e => { ptype = e.pointerType || 'mouse'; down = { x: e.clientX, y: e.clientY }; }, true);
+  function midHide() {
+    if (pen && pen.mids) { pen.mids.forEach(o => sketch.removeLayer(o.m)); pen.mids = []; }
+  }
+  function midRender() {
+    midHide();
+    if (!pen || pen.mode !== 'edit') return;
+    const n = pen.pts.length, vis = new Set(pen.show), gap = coarse ? 40 : 22, last = pen.closed ? n : n - 1, out = [];
+    for (let j = 0; j < last && out.length < MAXMID; j++) {
+      const k = (j + 1) % n;
+      if (!vis.has(j) || !vis.has(k)) continue;
+      const a = map.latLngToContainerPoint(pen.pts[j]), b = map.latLngToContainerPoint(pen.pts[k]);
+      if (a.distanceTo(b) < 2 * gap) continue;
+      const ll = map.containerPointToLatLng(L.point((a.x + b.x) / 2, (a.y + b.y) / 2)).wrap();
+      out.push({ j, ll: [ll.lat, ll.lng], m: L.circleMarker(ll, MIDSTYLE).addTo(sketch) });
+    }
+    pen.mids = out;
+  }
+  // Nearest segment to container point c within r px: { j, k, ll } (k is j + 1, or 0 for the closing segment), or null.
+  function nearSeg(c, r) {
+    const n = pen.pts.length, P = pen.pts.map(p => map.latLngToContainerPoint(p)), last = pen.closed ? n : n - 1;
+    let best = null, bd = r;
+    for (let j = 0; j < last; j++) {
+      const k = (j + 1) % n, a = P[j], b = P[k], dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy;
+      if (!len2) continue;
+      const t = Math.max(0, Math.min(1, ((c.x - a.x) * dx + (c.y - a.y) * dy) / len2)), x = a.x + t * dx, y = a.y + t * dy, d = Math.hypot(c.x - x, c.y - y);
+      if (d <= bd) { bd = d; best = { j, k, x, y }; }
+    }
+    if (best) { const ll = map.containerPointToLatLng(L.point(best.x, best.y)).wrap(); best.ll = [ll.lat, ll.lng]; }
+    return best;
+  }
+  // i is the index the new vertex will have. Selecting it makes it draggable straight away.
+  function penInsert(i, p) {
+    pen.pts.splice(i, 0, p.slice()); pen.log.push({ k: 'ins', i, p: p.slice() });
+    pen.sel = i; pen.quiet = Date.now() + 450; lastTap = { i: -1, t: 0 }; penRender();
+  }
+  function editClick(e) {
+    if (Date.now() < (pen.quiet || 0)) return; // the second click of a double-click must not insert
+    const oe = e.originalEvent || {};
+    if (down && Math.hypot(oe.clientX - down.x, oe.clientY - down.y) > 6) return; // a pan or drag, not a click
+    const mouse = ptype === 'mouse', c = e.containerPoint, vr = mouse ? 10 : 22;
+    for (const i of pen.show) if (map.latLngToContainerPoint(pen.pts[i]).distanceTo(c) <= vr) return; // on a vertex: not an insert
+    if (!mouse) {
+      let best = null, bd = 18;
+      for (const o of pen.mids || []) { const d = map.latLngToContainerPoint(o.ll).distanceTo(c); if (d <= bd) { bd = d; best = o; } }
+      if (best) return penInsert(best.j + 1, best.ll);
+      if (!pen.hinted && nearSeg(c, 22)) { pen.hinted = true; toast('Tap one of the small hollow dots on the line to add a point.'); }
+      return;
+    }
+    const hit = nearSeg(c, 12); if (!hit) return;
+    const vis = new Set(pen.show);
+    if (!vis.has(hit.j) || !vis.has(hit.k)) return toast('Zoom in until both ends of this segment show a dot, then click it.');
+    penInsert(hit.j + 1, hit.ll);
+  }
+  // "2 moves, 1 removal, 3 insertions" for the Finish toast. Call before penStop() clears pen.
+  function editSummary() {
+    const c = { mv: 0, del: 0, ins: 0 }, parts = [];
+    pen.log.forEach(r => { c[r.k]++; });
+    if (c.mv) parts.push(plural(c.mv, 'move'));
+    if (c.del) parts.push(plural(c.del, 'removal'));
+    if (c.ins) parts.push(plural(c.ins, 'insertion'));
+    return parts.join(', ');
+  }
   /* ---------- Export ---------- */
   $('#title').oninput = e => { S.title = e.target.value; save(); };
   async function output(id, share, hint = '') {
