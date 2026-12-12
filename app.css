@@ -175,3 +175,7 @@ dialog h2{font-size:24px;font-stretch:88%}dialog p{margin:12px 0}
 #drawbar .btn,#drawbar .main{flex:1 1 auto;min-height:40px;padding:6px 12px;font-size:14px}
 .btn[aria-pressed=true],.btn[aria-pressed=true]:hover:enabled{background:var(--ink);color:var(--bg)}
 #pointbar{display:grid;gap:8px}
+/* Dismiss button on the empty-state card */
+#xempty{position:absolute;top:4px;right:4px;width:44px;height:44px;padding:0;display:grid;place-items:center;border:0;border-radius:50%;background:none;color:var(--dim);font:inherit;font-size:26px;line-height:1;cursor:pointer}
+#xempty:hover{background:var(--soft);color:var(--ink)}
+#xempty:focus-visible{outline:2px solid var(--ink);outline-offset:-2px}

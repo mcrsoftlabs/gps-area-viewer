@@ -252,6 +252,9 @@
   function showEmpty() { $('#empty').hidden = S.tracks.length + S.points.length > 0 || dismissed || !!pen; }
   function render() { renderRead(); renderLists(); renderExport(); draw(); showEmpty(); $('#undo').disabled = !past.length; save(); }
   let dismissed = false;
+  // The x on the empty-state card. Not saved, so the card returns on the next visit. Guarded so an old index.html cannot break the script.
+  const xe = $('#xempty');
+  if (xe) xe.onclick = () => { dismissed = true; showEmpty(); $('#import').focus({ preventScroll: true }); };
   /* ---------- Import ---------- */
   function add(r, src) {
     S.tracks = S.tracks.concat(r.tracks.map(t => ({ id: seq++, src, on: true, held: null, ...t, holes: t.holes || [] }))); S.points = S.points.concat(r.points.map(w => ({ id: seq++, ...w })));
@@ -285,7 +288,7 @@
   });
   $('#all').onclick = () => { const on = !S.tracks.some(t => t.on); S.tracks = S.tracks.map(t => ({ ...t, on })); render(); };
   $('#rmsel').onclick = () => { const n = S.tracks.filter(t => t.on).length; snap(); S.tracks = S.tracks.filter(t => !t.on); render(); toast(`Removed ${plural(n, 'track')}`, true); };
-  $('#clear').onclick = () => { snap(); Object.assign(S, { tracks: [], points: [], title: '' }); if (pin) { pin.remove(); pin = null; } render(); toast('Everything cleared', true); };
+  $('#clear').onclick = () => { snap(); Object.assign(S, { tracks: [], points: [], title: '' }); if (pin) { pin.remove(); pin = null; } dismissed = false; render(); toast('Everything cleared', true); };
   $('#tol').onchange = e => { const v = parseFloat(e.target.value.replace(',', '.')); if (v > 0 && v <= 5000) S.set.tol = v; else toast('Enter a gap tolerance between 0 and 5,000 metres.'); e.target.value = S.set.tol; save(); };
   $('#join').onclick = () => {
     const r = G.join(S.tracks, S.set.tol, S.set.validate);
