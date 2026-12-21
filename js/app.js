@@ -1,9 +1,9 @@
 window.gavStartup=(async function () {
   'use strict';
-  if(window.gavReady!=='web-17.2'){
+  if(window.gavReady!=='web-17.3'){
     const notice=document.createElement('p');
     notice.style.cssText='position:fixed;inset:0;z-index:5000;padding:8%;background:white;color:#12392e';
-    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v17.2.';
+    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v17.3.';
     document.body.append(notice);
     if('serviceWorker' in navigator && location.protocol!=='file:')
       navigator.serviceWorker.register(new URL('../sw.js',document.currentScript.src).href,{updateViaCache:'none'}).catch(console.warn);
@@ -598,7 +598,7 @@ window.gavStartup=(async function () {
     q={...q,method:S.set.method,close:S.set.close,tol:S.set.tol,merge:S.set.merge};
     let worker;
     if(!local&&window.Worker){
-      try{worker=new Worker(new URL('js/worker.js?v=web-17.2',document.baseURI));}catch{}
+      try{worker=new Worker(new URL('js/worker.js?v=web-17.3',document.baseURI));}catch{}
     }
     if(!worker){
       $('#operation').textContent='Local processing · cancel between steps';
@@ -847,8 +847,8 @@ window.gavStartup=(async function () {
   function editRender() {
     const pts = pen.pts, vb = map.getBounds().pad(.1);
     pen.fill = pen.closed ? L.polygon(pts, { stroke: false, fillColor: BLUE, fillOpacity: .18, interactive: false }).addTo(sketch) : null;
-    pen.edge = L.polyline(ring(), { color: '#fff', weight: 7, opacity: .9, interactive: false }).addTo(sketch);
-    pen.line = L.polyline(ring(), { color: BLUE, weight: 3.5, interactive: false }).addTo(sketch);
+    pen.edge = L.polyline(ring(), { smoothFactor:0, color: '#fff', weight: 7, opacity: .9, interactive: false }).addTo(sketch);
+    pen.line = L.polyline(ring(), { smoothFactor:0, color: BLUE, weight: 3.5, interactive: false }).addTo(sketch);
     pen.show = []; pen.dots = new Map(); let last = null;
     pts.forEach((p, i) => {
       if (i !== pen.sel && !vb.contains(p)) return;
@@ -981,7 +981,7 @@ window.gavStartup=(async function () {
   }
   function editTap(g,c){
     if(nearest(c,g.touchy?22:10)!==g.i){lastTap=null;return;}
-    const hit=g.i<0?nearSeg(c,g.touchy?18:12):null;
+    const hit=g.i<0?G.segmentHit(pen.pts.map(p=>map.latLngToContainerPoint(p)),pen.closed,c,g.touchy?18:12):null;
     if(g.i<0&&!hit){lastTap=null;return;}
     const next={target:g.i>=0?'v'+g.i:'s'+hit.j,type:g.type,x:c.x,y:c.y,time:Date.now()};
     const twice=G.doubleHit(lastTap,next);
@@ -991,9 +991,13 @@ window.gavStartup=(async function () {
       pen.sel=g.i;penRender();return;
     }
     if(!twice)return;
-    const vis=new Set(pen.show);
-    if(!vis.has(hit.j)||!vis.has(hit.k))return toast('Zoom in until both ends of the segment are visible.');
-    penInsert(hit.j+1,hit.ll);
+    if(hit.vertex!==null){
+      pen.sel=hit.vertex;penRender();return;
+    }
+    // Interpolate the original coordinates, avoiding pixel-rounding drift.
+    const a=pen.pts[hit.j],b=pen.pts[hit.k];
+    const ll=a.map((v,i)=>v+(b[i]-v)*hit.t);
+    penInsert(hit.j+1,ll);
   }
   map.on('movestart',()=>{lastTap=null;});
   mapEl.addEventListener('pointerdown', e => {
@@ -1022,19 +1026,6 @@ window.gavStartup=(async function () {
     editTap(g,c);
   });
   mapEl.addEventListener('pointercancel', e => { lastTap=null; if (gesture && e.pointerId === gesture.id) gestureEnd(true); });
-  // Nearest segment to container point c within r px: { j, k, ll } (k is j + 1, or 0 for the closing segment), or null.
-  function nearSeg(c, r) {
-    const n = pen.pts.length, P = pen.pts.map(p => map.latLngToContainerPoint(p)), last = pen.closed ? n : n - 1;
-    let best = null, bd = r;
-    for (let j = 0; j < last; j++) {
-      const k = (j + 1) % n, a = P[j], b = P[k], dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy;
-      if (!len2) continue;
-      const t = Math.max(0, Math.min(1, ((c.x - a.x) * dx + (c.y - a.y) * dy) / len2)), x = a.x + t * dx, y = a.y + t * dy, d = Math.hypot(c.x - x, c.y - y);
-      if (d <= bd) { bd = d; best = { j, k, x, y }; }
-    }
-    if (best) { const ll = map.containerPointToLatLng(L.point(best.x, best.y)).wrap(); best.ll = [ll.lat, ll.lng]; }
-    return best;
-  }
   // i is the index the new vertex will have. Selecting it makes it draggable straight away.
   function penInsert(i, p) {
     pen.pts.splice(i, 0, p.slice()); pen.future.length=0;pen.log.push({ k: 'ins', i, p: p.slice() });
@@ -1114,5 +1105,5 @@ window.gavStartup=(async function () {
      (d.mode!=='edit'||(S.tracks[d.index]&&Array.isArray(d.log)&&d.pts.length>=2))){
     penStart(d.mode,S.tracks[d.index]);pen.gps=d.gps===true;pen.pts=d.pts;pen.log=d.log||[];penRender();toast('Recovered unfinished drawing');
   }else if(restored&&(S.tracks.length||S.points.length))toast('Recovered working map');
-  window.gavStarted='web-17.2';
+  window.gavStarted='web-17.3';
 })();

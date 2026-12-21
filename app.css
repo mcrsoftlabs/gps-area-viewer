@@ -246,3 +246,5 @@ details.lab{padding:0 14px;display:block;border:1px solid var(--line);border-rad
  #drawbar .btn,#drawbar .main{min-height:42px;padding-inline:8px}
  #body{scroll-padding-bottom:16px}
 }
+/* Keep editing controls reachable while status messages are displayed. */
+body:has(#map.drawing) #toast{top:calc(96px + env(safe-area-inset-top));bottom:auto}

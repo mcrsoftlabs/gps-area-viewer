@@ -1,14 +1,14 @@
 (async()=>{
-  if(window.gavReady!=='web-17.2'){
+  if(window.gavReady!=='web-17.3'){
     const notice=document.createElement('p');
     notice.style.cssText='position:fixed;inset:0;z-index:5000;padding:8%;background:white;color:#12392e';
-    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v17.2.';
+    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v17.3.';
     document.body.append(notice);
     if('serviceWorker' in navigator && location.protocol!=='file:')
       navigator.serviceWorker.register(new URL('../sw.js',document.currentScript.src).href,{updateViaCache:'none'}).catch(console.warn);
     return;
   }
-  window.gavStarted='web-17.2';
+  window.gavStarted='web-17.3';
   const tests=[],test=(name,run)=>tests.push({name,run});
   const check=v=>{if(!v) throw Error('Assertion failed');};
   const near=(v,w,t=.01)=>check(Math.abs(v-w)<t);
@@ -150,7 +150,7 @@
   }
   if(typeof Worker!=='undefined'&&location.protocol!=='file:'){
     const runWorker=q=>new Promise((ok,no)=>{
-      const w=new Worker('../js/worker.js?v=web-17.2');
+      const w=new Worker('../js/worker.js?v=web-17.3');
       const timeout=setTimeout(()=>finish(Error('Worker timeout')),15000);
       function finish(e,result){clearTimeout(timeout);w.terminate();if(e)no(e);else ok(result);}
       w.onerror=e=>finish(Error(e.message));
@@ -243,6 +243,24 @@
     check(Geo.editLinks(base,log).get(0).moved&&!Geo.editLinks(base,log.slice(0,1)).get(0).moved&&Geo.editLinks(base,log).get(0).id===20);
   });
   test('Deleting vertex releases its marker',()=>check(!Geo.editLinks(new Map([[1,20]]),[{k:'mv',i:1},{k:'del',i:1}]).size));
+  const pixel173=(x,y)=>({x,y}),span=[pixel173(-500,100),pixel173(1500,100)];
+  test('Insert with both endpoints offscreen',()=>{
+    const hit=Geo.segmentHit(span,false,pixel173(500,102),12);
+    check(hit.j===0&&hit.k===1&&hit.vertex===null&&hit.t===.5);
+  });
+  test('One endpoint outside screen',()=>check(Geo.segmentHit([pixel173(20,10),pixel173(20,2500)],false,pixel173(20,100),12).vertex===null));
+  test('Closing edge retains insertion index',()=>{
+    const hit=Geo.segmentHit([pixel173(-500,0),pixel173(0,600),pixel173(500,0)],true,pixel173(0,1),12);
+    check(hit.j===2&&hit.k===0&&hit.vertex===null);
+  });
+  test('Open track has no closing edge',()=>check(!Geo.segmentHit([pixel173(-500,0),pixel173(0,600),pixel173(500,0)],false,pixel173(0,1),12)));
+  test('Hidden endpoint cannot be duplicated',()=>check(Geo.segmentHit(span,false,pixel173(-499,100),12).vertex===0));
+  test('Outside click tolerance ignored',()=>check(!Geo.segmentHit(span,false,pixel173(500,120),12)));
+  test('Dense layer preserves actual vertex order',()=>{
+    const pts=Array.from({length:2695},(_,i)=>pixel173((i-1200)*100,0));
+    const hit=Geo.segmentHit(pts,false,pixel173(50,6),18);
+    check(hit.j===1200&&hit.k===1201&&hit.vertex===null);
+  });
   const lines=[];let failed=0;
   for(const {name,run} of tests)try{await run();lines.push('PASS  '+name);}catch(e){failed++;lines.push('FAIL  '+name+'  '+e.message);}
   const report=[(tests.length-failed)+'/'+tests.length+' passed',...lines].join('\n');

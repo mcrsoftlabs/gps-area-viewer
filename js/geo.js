@@ -466,5 +466,23 @@
     return !!prev&&prev.target===next.target&&prev.type===next.type&&next.time>=prev.time&&
       next.time-prev.time<400&&Math.hypot(prev.x-next.x,prev.y-next.y)<=(next.type==='mouse'?6:16);
   }
-  root.Geo = { vertexLinks, editLinks, doubleHit, release:'web-17.2', endCrossing, coverage, coordOK, validatePolygon, assertValid, METHODS, AREA, DIST, tm, utm43, inZone43, dist, ring, measure, measureTrack, selfIntersects, join, parseCoord, dmsParts, dms, bounds };
+  // Hit-test actual edges, including those spanning the viewport. Marker
+  // thinning is a drawing optimisation and must never change vertex indices.
+  function segmentHit(points,closed,c,radius){
+    const n=points.length,limit=closed?n:n-1;
+    let best=null,d2=radius*radius;
+    for(let j=0;j<limit;j++){
+      const k=(j+1)%n,a=points[j],b=points[k];
+      const dx=b.x-a.x,dy=b.y-a.y,len2=dx*dx+dy*dy;
+      if(!len2)continue;
+      const t=Math.max(0,Math.min(1,((c.x-a.x)*dx+(c.y-a.y)*dy)/len2));
+      const err=(a.x+t*dx-c.x)**2+(a.y+t*dy-c.y)**2;
+      if(err>d2)continue;
+      // Reveal a hidden endpoint instead of creating a duplicate on top of it.
+      const vertex=Math.min(t,1-t)**2*len2<=4?(t<=.5?j:k):null;
+      best={j,k,t,vertex};d2=err;
+    }
+    return best;
+  }
+  root.Geo = { segmentHit, vertexLinks, editLinks, doubleHit, release:'web-17.3', endCrossing, coverage, coordOK, validatePolygon, assertValid, METHODS, AREA, DIST, tm, utm43, inZone43, dist, ring, measure, measureTrack, selfIntersects, join, parseCoord, dmsParts, dms, bounds };
 })(typeof window !== 'undefined' ? window : globalThis);

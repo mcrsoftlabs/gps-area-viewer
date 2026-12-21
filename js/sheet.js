@@ -174,5 +174,5 @@
     finally { c.width = c.height = 0; } // release the 1600x1200 bitmap straight after encoding
     return { blob: out, tiles: good > 0, partial: good > 0 && good < jobs.length };
   }
-  window.Sheet = { release:'web-17.2', sketch, image };
+  window.Sheet = { release:'web-17.3', sketch, image };
 })();

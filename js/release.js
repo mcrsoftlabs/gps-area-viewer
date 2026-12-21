@@ -1,8 +1,8 @@
-// web-17.2
+// web-17.3
 // Load one release in dependency order, including when opened directly from disk.
 (function(){
   'use strict';
-  const version='web-17.2';
+  const version='web-17.3';
   const root=new URL('../',document.currentScript.src);
   const tests=document.currentScript.dataset.page==='tests';
   const status=document.getElementById('boot');
