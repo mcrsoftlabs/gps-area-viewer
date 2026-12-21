@@ -1,14 +1,14 @@
 (async()=>{
-  if(window.gavReady!=='web-17.1'){
+  if(window.gavReady!=='web-17.2'){
     const notice=document.createElement('p');
     notice.style.cssText='position:fixed;inset:0;z-index:5000;padding:8%;background:white;color:#12392e';
-    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v17.1.';
+    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v17.2.';
     document.body.append(notice);
     if('serviceWorker' in navigator && location.protocol!=='file:')
       navigator.serviceWorker.register(new URL('../sw.js',document.currentScript.src).href,{updateViaCache:'none'}).catch(console.warn);
     return;
   }
-  window.gavStarted='web-17.1';
+  window.gavStarted='web-17.2';
   const tests=[],test=(name,run)=>tests.push({name,run});
   const check=v=>{if(!v) throw Error('Assertion failed');};
   const near=(v,w,t=.01)=>check(Math.abs(v-w)<t);
@@ -150,7 +150,7 @@
   }
   if(typeof Worker!=='undefined'&&location.protocol!=='file:'){
     const runWorker=q=>new Promise((ok,no)=>{
-      const w=new Worker('../js/worker.js?v=web-17.1');
+      const w=new Worker('../js/worker.js?v=web-17.2');
       const timeout=setTimeout(()=>finish(Error('Worker timeout')),15000);
       function finish(e,result){clearTimeout(timeout);w.terminate();if(e)no(e);else ok(result);}
       w.onerror=e=>finish(Error(e.message));
@@ -220,6 +220,29 @@
   test('Long overshoot remains open',()=>check(!Geo.endCrossing(path([[8.00003,77],...over.pts.slice(1)]),20)));
   test('No trim for estimated connectors',()=>check(!Geo.endCrossing({...over,links:[[r[0],r[1]]]},20)));
   test('Internal crossing still rejected',()=>check(!Geo.endCrossing(path([over.pts[0],over.pts[1],[7.9999,77.0008],[7.9991,77.0008],[7.9999,77.0002],...over.pts.slice(2)]),20)));
+  const click={type:'mouse',time:1000,x:80,y:40,target:'s3'};
+  test('Single click cannot insert',()=>check(!Geo.doubleHit(null,click)));
+  test('Double click on same segment',()=>check(Geo.doubleHit(click,{...click,time:1250,x:83})));
+  test('Double tap on touch',()=>check(Geo.doubleHit({...click,type:'touch'},{...click,time:1190,type:'touch',y:50})));
+  test('Slow or distant clicks ignored',()=>check(!Geo.doubleHit(click,{...click,time:1550})&&!Geo.doubleHit(click,{...click,x:120})));
+  test('Segment and vertex never form a pair',()=>check(!Geo.doubleHit(click,{...click,target:'v3'})));
+  test('Touch and mouse cannot combine',()=>check(!Geo.doubleHit(click,{...click,type:'touch'})));
+  const source={src:'survey.gdb',pts:[[8,77],[8,77.001],[8.001,77.001]]};
+  const nearby={src:source.src,id:20,p:[8.000008,77.001]};
+  test('One nearby waypoint follows vertex',()=>check(Geo.vertexLinks(source,[nearby]).get(1)===20));
+  test('Different source stays put',()=>check(!Geo.vertexLinks(source,[{...nearby,src:'other.gdb'}]).size));
+  test('Distant waypoint stays put',()=>check(!Geo.vertexLinks(source,[{...nearby,p:[8.0001,77.001]}]).size));
+  test('Two nearby waypoint candidates stay put',()=>check(!Geo.vertexLinks(source,[nearby,{...nearby,id:21}]).size));
+  test('Waypoint near two vertices stays put',()=>check(!Geo.vertexLinks({...source,pts:[...source.pts,nearby.p]},[nearby]).size));
+  test('Insertion shifts link without moving marker',()=>{
+    const links=Geo.editLinks(new Map([[1,20]]),[{k:'ins',i:0}]);
+    check(!links.has(1)&&links.get(2).id===20&&!links.get(2).moved);
+  });
+  test('Moved waypoint survives undo and redo by log replay',()=>{
+    const base=new Map([[1,20]]),log=[{k:'del',i:0},{k:'mv',i:0}];
+    check(Geo.editLinks(base,log).get(0).moved&&!Geo.editLinks(base,log.slice(0,1)).get(0).moved&&Geo.editLinks(base,log).get(0).id===20);
+  });
+  test('Deleting vertex releases its marker',()=>check(!Geo.editLinks(new Map([[1,20]]),[{k:'mv',i:1},{k:'del',i:1}]).size));
   const lines=[];let failed=0;
   for(const {name,run} of tests)try{await run();lines.push('PASS  '+name);}catch(e){failed++;lines.push('FAIL  '+name+'  '+e.message);}
   const report=[(tests.length-failed)+'/'+tests.length+' passed',...lines].join('\n');

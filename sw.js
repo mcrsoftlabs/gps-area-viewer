@@ -1,5 +1,5 @@
 // The project format remains web-15. Only release assets change here.
-const VERSION = 'web-17.1';
+const VERSION = 'web-17.2';
 const SCOPE = self.registration.scope;
 const CACHE = 'gpsarea-' + VERSION + '-' + new URL(SCOPE).pathname;
 const pages = ['./','tests/index.html'];

@@ -416,5 +416,55 @@
     for (const pts of list) for (const p of pts) { any = true; if (p[0] < s) s = p[0]; if (p[0] > n) n = p[0]; if (p[1] < w) w = p[1]; if (p[1] > e) e = p[1]; }
     return any ? { s, w, n, e } : null;
   }
-  root.Geo = { release:'web-17.1', endCrossing, coverage, coordOK, validatePolygon, assertValid, METHODS, AREA, DIST, tm, utm43, inZone43, dist, ring, measure, measureTrack, selfIntersects, join, parseCoord, dmsParts, dms, bounds };
+  // Bind to original vertices once. Never reassign a waypoint while dragging
+  // across another survey point. Grid coordinates are unit-sphere chords.
+  function vertexLinks(track,points){
+    const cells=new Map(),hits=new Map(),matches=new Map();
+    const grid=([lat,lon])=>{
+      const a=lat*RAD,b=lon*RAD,k=6300000/3,r=k*Math.cos(a);
+      return [Math.floor(r*Math.cos(b)),Math.floor(r*Math.sin(b)),Math.floor(k*Math.sin(a))];
+    };
+    for(const w of points){
+      if((track.src||'')!==(w.src||''))continue;
+      const key=grid(w.p).join(',');
+      if(!cells.has(key))cells.set(key,[]);
+      cells.get(key).push(w);
+    }
+    if(!cells.size)return matches;
+    track.pts.forEach((p,i)=>{
+      const [x,y,z]=grid(p);
+      for(let a=x-1;a<=x+1;a++)for(let b=y-1;b<=y+1;b++)for(let c=z-1;c<=z+1;c++){
+        const group=cells.get(a+','+b+','+c);if(!group)continue;
+        for(const w of group){
+          if(track.src?dist(p,w.p)>3:!same(p,w.p))continue;
+          hits.set(w.id,(hits.get(w.id)||0)+1);
+          matches.set(i,matches.has(i)?null:w.id);
+        }
+      }
+    });
+    for(const [i,id] of matches)if(id==null||hits.get(id)!==1)matches.delete(i);
+    return matches;
+  }
+  // Replay only indices, keeping the original waypoint position until a move.
+  // Also works for a drawing restored after a page reload.
+  function editLinks(original,log){
+    const links=new Map();
+    for(const [i,id] of original)links.set(i,{id,moved:false});
+    for(const {k,i} of log){
+      if(k==='mv'){const link=links.get(i);if(link)link.moved=true;continue;}
+      if(k!=='del'&&k!=='ins')continue;
+      const shifted=[];
+      for(const [j,v] of links)if(j>=i){
+        links.delete(j);
+        if(k==='ins'||j!==i)shifted.push([j+(k==='ins'?1:-1),v]);
+      }
+      for(const [j,v] of shifted)links.set(j,v);
+    }
+    return links;
+  }
+  function doubleHit(prev,next){
+    return !!prev&&prev.target===next.target&&prev.type===next.type&&next.time>=prev.time&&
+      next.time-prev.time<400&&Math.hypot(prev.x-next.x,prev.y-next.y)<=(next.type==='mouse'?6:16);
+  }
+  root.Geo = { vertexLinks, editLinks, doubleHit, release:'web-17.2', endCrossing, coverage, coordOK, validatePolygon, assertValid, METHODS, AREA, DIST, tm, utm43, inZone43, dist, ring, measure, measureTrack, selfIntersects, join, parseCoord, dmsParts, dms, bounds };
 })(typeof window !== 'undefined' ? window : globalThis);

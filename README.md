@@ -1,10 +1,15 @@
-# GPS Area Viewer · Web v17.1
+# GPS Area Viewer · Web v17.2
 
 Designed and developed by Mithun C Nair (MCR).
 
-Download a JSON backup of important work before upgrading. Close older tabs. Extract the patch over the Web v17 folder containing index.html, preserving subfolders. Keep existing vendor files. Serve the folder with VS Code Live Server or Python's HTTP server. Use HTTPS for the installed PWA at /gps-area-viewer/. After the new service worker activates, reload and check About for Web v17.1.
+Download a JSON backup of important work before upgrading. Close older tabs. Extract the patch over the Web v17.1 folder containing index.html, preserving subfolders. Keep existing vendor files. Serve the folder with VS Code Live Server or Python's HTTP server. Use HTTPS for the installed PWA at /gps-area-viewer/. After the new service worker activates, reload and check About for Web v17.2.
 
-## Web v17.1 field guide
+## Web v17.2 field guide
+
+In Edit vertices, double-click or double-tap the same line segment within 400 ms to insert one vertex. Both ends must be visible. Single-click a vertex to select it, drag to move it and double-click to remove it. On a touch screen select the vertex before dragging. New drawings still use single taps.
+
+When editing, a waypoint follows the vertex only if the two have the same source filename and each has just one match within 3 metres. With no source, only identical coordinates match. The app infers these links from proximity, so check the named markers before finishing. Other points stay in place. Removing a vertex keeps its original independent waypoint. Finish commits the updated track and waypoint together. Cancel restores the original coordinates. Undo and redo work both during editing and after Finish.
+
 
 Select only the intended open path and press Join selected tracks. If the first and last legs cross within tolerance and both overshoots are at most one metre, review the proposed intersection, trim lengths and WGS84 estimate. OK adds a validated polygon and switches off the original track. Cancel leaves it unchanged. Undo restores the previous selection. A suggested trim is an estimate, not confirmation of a surveyed corner. Long tails, ambiguous matches, estimated connectors and invalid results are excluded.
 
@@ -40,4 +45,4 @@ Select only the intended open path and press Join selected tracks. If the first 
 
 ## Checking the release
 
-Serve tests/index.html over HTTP(S) with IndexedDB and Workers enabled for all 97 checks to run the regression suite with synthetic data. It uses the bundled libraries and does not access saved projects. Verify live tiles, touch editing, downloads, offline reopening and a real Garmin file on the intended devices before distribution.
+Serve tests/index.html over HTTP(S) with IndexedDB and Workers enabled for all 111 checks to run the regression suite with synthetic data. It uses the bundled libraries and does not access saved projects. Verify live tiles, touch editing, downloads, offline reopening and a real Garmin file on the intended devices before distribution.
