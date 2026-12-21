@@ -269,5 +269,5 @@ ${points.map(w => `<Placemark><name>${esc(w.name)}</name><Point><coordinates>${c
     const out = new Uint8Array(len); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; }
     return out;
   }
-  root.IO = { MAX, read, gdb, toKML, toKMZ, toSHP, toPDF };
+  root.IO = { release:'web-15.1', MAX, read, gdb, toKML, toKMZ, toSHP, toPDF };
 })(typeof window !== 'undefined' ? window : globalThis);

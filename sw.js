@@ -1,36 +1,52 @@
-/* Keeps the app itself available offline. Map tiles are not stored, in line with tile providers' policies. */
-// This origin (mcrsoftlabs.github.io) is shared with other apps. Everything here is limited to this app:
-// its own cache prefix, its own scope folder, and cache.match on its own cache only (never the global caches.match).
-const PREFIX = 'gpsarea-';
-// Bump this on every release. Activate deletes older caches of this app, and the page shows "new version" when it changes.
-const VERSION = 'web-15';
-const CACHE = PREFIX + VERSION;
-// Cache name used by earlier releases of this app (gav-web-4 to gav-web-13). Cleaned up once, then never created again.
-const LEGACY = 'gav-web-';
-// './' is the page itself. index.html is left out on purpose: it would be a second copy of the same page
-// and can come back as a redirected response, which browsers refuse to use for a navigation.
-const FILES = ['./', 'app.css', 'manifest.webmanifest', 'js/geo.js', 'js/io.js', 'js/sheet.js', 'js/work.js', 'js/app.js', 'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css', 'vendor/geographiclib.js', 'vendor/jszip.js', 'vendor/archivo.woff2', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
-// Folder this service worker controls, e.g. '/gps-area-viewer/'. Requests outside it belong to other apps and are ignored.
-const SCOPE_PATH = new URL(self.registration.scope).pathname;
-self.addEventListener('install', e => e.waitUntil(
-  // cache:'reload' skips the browser's HTTP cache, so a new release never precaches stale copies of its own files.
-  caches.open(CACHE).then(c => c.addAll(FILES.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())
-    .catch(err => { console.error('SW install failed:', err); throw err; })
-));
-// Deletes only this app's old caches. Caches of other apps on the same origin (for example fueltrack-*) are never touched.
-self.addEventListener('activate', e => e.waitUntil(
-  caches.keys()
-    .then(k => Promise.all(k.filter(n => (n.startsWith(PREFIX) || n.startsWith(LEGACY)) && n !== CACHE).map(n => caches.delete(n))))
-    .then(() => self.clients.claim())
-));
-self.addEventListener('fetch', e => {
-  const req = e.request, u = new URL(req.url);
-  // Same origin only, and only inside this app's folder.
-  if (req.method !== 'GET' || u.origin !== location.origin || !u.pathname.startsWith(SCOPE_PATH)) return;
-  // Only the app page (/gps-area-viewer/, /gps-area-viewer/index.html, with or without ?x=1) shares one cache entry, './'.
-  // Any other address typed into the bar (icons/icon.svg, manifest.webmanifest) is cached and served as itself.
-  const shell = req.mode === 'navigate' && (u.pathname === SCOPE_PATH || u.pathname === SCOPE_PATH + 'index.html');
-  const key = shell ? './' : req;
-  // Assets belong to one release. Update the complete shell during install.
-  e.respondWith(caches.open(CACHE).then(c=>c.match(key,{ignoreSearch:true})).then(hit=>hit||fetch(req)));
+// The project format remains web-15. Only release assets change here.
+const VERSION = 'web-15.1';
+const SCOPE = self.registration.scope;
+const CACHE = 'gpsarea-' + VERSION + '-' + new URL(SCOPE).pathname;
+const pages = ['./','tests/index.html'];
+const sources = ['app.css','js/release.js','js/geo.js','js/io.js','js/work.js','js/sheet.js','js/app.js','tests/test.js'];
+const assets = ['manifest.webmanifest','vendor/leaflet/leaflet.js','vendor/leaflet/leaflet.css','vendor/geographiclib.js','vendor/jszip.js','vendor/archivo.woff2','icons/icon.svg','icons/icon-192.png','icons/icon-512.png'];
+const path = name => new URL(name,SCOPE).href;
+const versioned = name => path(name)+'?v='+VERSION;
+const keys = new Set([...pages.map(path),...assets.map(path),...sources.map(versioned)]);
+async function install(){
+  // Verify all code and both documents before making the new cache active.
+  const items=await Promise.all([...pages,...sources,...assets].map(async name=>{
+    const key=sources.includes(name)?versioned(name):path(name);
+    const url=pages.includes(name)?versioned(name):key;
+    const response=await fetch(url,{cache:'no-store'});
+    if(response.status!==200 || response.redirected) throw Error('Missing asset '+name);
+    if(pages.includes(name)||name.endsWith('.js') && sources.includes(name)){
+      const text=await response.clone().text();
+      if(!text.includes(VERSION)) throw Error('Stale release file '+name);
+    }
+    return [key,response];
+  }));
+  const cache=await caches.open(CACHE);
+  await Promise.all(items.map(([key,response])=>cache.put(key,response)));
+  await self.skipWaiting();
+}
+self.addEventListener('install',e=>e.waitUntil(install()));
+self.addEventListener('activate',e=>e.waitUntil((async()=>{
+  for(const key of await caches.keys()){
+    if(key===CACHE) continue;
+    const legacy=/^(gpsarea-web-|gav-web-)\d+(\.\d+)?$/.test(key);
+    if((legacy && await (await caches.open(key)).match(SCOPE)) ||
+      (key.startsWith('gpsarea-web-') && key.endsWith('-'+new URL(SCOPE).pathname))) await caches.delete(key);
+  }
+  await self.clients.claim();
+})()));
+self.addEventListener('fetch',e=>{
+  if(e.request.method!=='GET') return;
+  const u=new URL(e.request.url);
+  if(!u.href.startsWith(SCOPE)) return;
+  let key=u.href;
+  if(e.request.mode==='navigate'){
+    u.search='';
+    if([SCOPE,path('index.html')].includes(u.href)) key=SCOPE;
+    if([path('tests/'),path('tests/index.html')].includes(u.href)) key=path('tests/index.html');
+  }
+  // Older, still-open v15 pages can request the unversioned scripts.
+  if(!u.search && sources.some(n=>path(n)===key)) key+='?v='+VERSION;
+  if(!keys.has(key)) return;
+  e.respondWith(caches.open(CACHE).then(c=>c.match(key)).then(hit=>hit||fetch(e.request,{cache:'no-store'})));
 });

@@ -29,5 +29,5 @@
       last=raw;
     }};
   }
-  root.Work={open,parse,encode};
+  root.Work={ release:'web-15.1',open,parse,encode};
 })(typeof window==='undefined'?globalThis:window);

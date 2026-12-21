@@ -1,4 +1,14 @@
 (async()=>{
+  if(window.gavReady!=='web-15.1'){
+    const notice=document.createElement('p');
+    notice.style.cssText='position:fixed;inset:0;z-index:5000;padding:8%;background:white;color:#12392e';
+    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v15.1.';
+    document.body.append(notice);
+    if('serviceWorker' in navigator && location.protocol!=='file:')
+      navigator.serviceWorker.register(new URL('../sw.js',document.currentScript.src).href,{updateViaCache:'none'}).catch(console.warn);
+    return;
+  }
+  window.gavStarted='web-15.1';
   const tests=[],test=(name,run)=>tests.push({name,run});
   const check=v=>{if(!v) throw Error('Assertion failed');};
   const near=(v,w,t=.01)=>check(Math.abs(v-w)<t);

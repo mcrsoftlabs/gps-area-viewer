@@ -1,5 +1,14 @@
 (function () {
   'use strict';
+  if(window.gavReady!=='web-15.1'){
+    const notice=document.createElement('p');
+    notice.style.cssText='position:fixed;inset:0;z-index:5000;padding:8%;background:white;color:#12392e';
+    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v15.1.';
+    document.body.append(notice);
+    if('serviceWorker' in navigator && location.protocol!=='file:')
+      navigator.serviceWorker.register(new URL('../sw.js',document.currentScript.src).href,{updateViaCache:'none'}).catch(console.warn);
+    return;
+  }
   const G = window.Geo, $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
   const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e; };
   const icon = id => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), u = document.createElementNS('http://www.w3.org/2000/svg', 'use'); u.setAttribute('href', '#i-' + id); s.setAttribute('aria-hidden', 'true'); s.append(u); return s; };
@@ -707,9 +716,5 @@
   $('#about').onclick = () => { const d = $('#dlg'); if (!d.open) d.showModal(); };
   setTheme(); setLayer(S.set.layer); tab(TABS.includes(S.set.tab) ? S.set.tab : 'tracks'); if (!S.tracks.length && !S.points.length && small.matches) height(0);
   render();
-  if ('serviceWorker' in navigator && !local) {
-    const had = !!navigator.serviceWorker.controller; // false on the very first visit, so no "new version" toast then
-    navigator.serviceWorker.register('sw.js').catch(err => console.warn('Offline mode unavailable:', err));
-    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) toast('A new version is ready. Reload to use it.'); });
-  }
+  window.gavStarted='web-15.1';
 })();
