@@ -303,6 +303,23 @@
       cells.get(key).push(i);
     }
   }
+  // A short overshoot can leave the first and last legs crossing each other.
+  // Only suggest a new ring. Never change the recorded track during matching.
+  function endCrossing(track,tol){
+    const pts=track.pts;
+    if(!track.on||track.closed||pts.length<4||track.links?.length||track.holes?.length||
+       !Number.isFinite(tol)||tol<=0||!pts.every(coordOK))return null;
+    const [a,b]=pts,[c,d]=pts.slice(-2);
+    if(dist(a,d)>tol||Math.abs(a[1]-b[1])>180||Math.abs(c[1]-d[1])>180)return null;
+    if(orient(a,b,c)*orient(a,b,d)!==-1||orient(c,d,a)*orient(c,d,b)!==-1)return null;
+    const k=cross(c,d,a)/(cross(c,d,a)-cross(c,d,b));
+    const point=a.map((v,i)=>v+k*(b[i]-v));
+    const start=dist(a,point),end=dist(point,d),limit=Math.min(1,tol);
+    if(!(start>0&&end>0&&start<=limit&&end<=limit))return null;
+    const ringPts=[point,...pts.slice(1,-1)];
+    if(validatePolygon(ringPts)||validatePolygon(ringPts.map(p=>p.map(v=>+v.toFixed(8)))))return null;
+    return {pts:ringPts,point,start,end};
+  }
   function join(tracks, tol, validate) {
     tol = Number.isFinite(+tol) ? Math.max(0, +tol) : 0;
     const open = tracks.filter(t => t.on && !t.closed && t.pts.length > 1);
@@ -399,5 +416,5 @@
     for (const pts of list) for (const p of pts) { any = true; if (p[0] < s) s = p[0]; if (p[0] > n) n = p[0]; if (p[1] < w) w = p[1]; if (p[1] > e) e = p[1]; }
     return any ? { s, w, n, e } : null;
   }
-  root.Geo = { release:'web-16', coverage, coordOK, validatePolygon, assertValid, METHODS, AREA, DIST, tm, utm43, inZone43, dist, ring, measure, measureTrack, selfIntersects, join, parseCoord, dmsParts, dms, bounds };
+  root.Geo = { release:'web-17.1', endCrossing, coverage, coordOK, validatePolygon, assertValid, METHODS, AREA, DIST, tm, utm43, inZone43, dist, ring, measure, measureTrack, selfIntersects, join, parseCoord, dmsParts, dms, bounds };
 })(typeof window !== 'undefined' ? window : globalThis);

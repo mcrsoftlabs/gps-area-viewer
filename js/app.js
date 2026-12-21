@@ -1,9 +1,9 @@
 window.gavStartup=(async function () {
   'use strict';
-  if(window.gavReady!=='web-16'){
+  if(window.gavReady!=='web-17.1'){
     const notice=document.createElement('p');
     notice.style.cssText='position:fixed;inset:0;z-index:5000;padding:8%;background:white;color:#12392e';
-    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v16.';
+    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v17.1.';
     document.body.append(notice);
     if('serviceWorker' in navigator && location.protocol!=='file:')
       navigator.serviceWorker.register(new URL('../sw.js',document.currentScript.src).href,{updateViaCache:'none'}).catch(console.warn);
@@ -15,7 +15,7 @@ window.gavStartup=(async function () {
   const small = matchMedia('(max-width:820px) and (min-height:481px),(max-width:559px)');
   const local = location.protocol === 'file:';
   /* ---------- State ---------- */
-  const S = { tracks: [], points: [], title: '', view: null, set: { method: 'geodesic', ua: 'ha', ud: 'km', tol: 20, validate: true, merge: false, close: false, names: true, layer: 'sat', tab: 'tracks' } };
+  const S = { tracks: [], points: [], title: '', view: null, set: { method: 'geodesic', ua: 'ha', ud: 'km', tol: 20, validate: true, merge: false, close: false, names: true, labels:false, layer: 'sat', tab: 'tracks' } };
   const timeline=Work.history(),past=timeline.past; let seq = 1, openRow = null, saveFailed = false;
   // pen: the drawing or vertex edit in progress (autosaved). picked: ids of ticked points, in tick order (never saved).
   let pen = null; const picked = new Set();
@@ -30,7 +30,7 @@ window.gavStartup=(async function () {
     if (own(G.AREA, s.ua)) set.ua = s.ua;
     if (own(G.DIST, s.ud)) set.ud = s.ud;
     if (Number.isFinite(s.tol) && s.tol > 0 && s.tol <= 5000) set.tol = s.tol;
-    for (const k of ['merge', 'close', 'names']) if (typeof s[k] === 'boolean') set[k] = s[k];
+    for (const k of ['merge', 'close', 'names', 'labels']) if (typeof s[k] === 'boolean') set[k] = s[k];
     if(o.version!=='web-15') set.merge=false;
     if (typeof s.layer === 'string') set.layer = s.layer; // checked against LAYERS below
     if (typeof s.tab === 'string') set.tab = s.tab;       // checked against TABS below
@@ -80,7 +80,7 @@ window.gavStartup=(async function () {
   function writeView(){try{if(S.view)localStorage.setItem('gav-view',JSON.stringify(S.view));}catch{}}
   function snapshot(){
     const drawing=pen && (pen.mode==='edit'?pen.log.length:pen.pts.length)?
-      {mode:pen.mode,index:S.tracks.indexOf(pen.original),pts:pen.pts.slice(),log:pen.log.slice()}:null;
+      {mode:pen.mode,gps:!!pen.gps,index:S.tracks.indexOf(pen.original),pts:pen.pts.slice(),log:pen.log.slice()}:null;
     return {...S,set:{...S.set},version:'web-15',drawing};
   }
   async function saveNow(){
@@ -105,7 +105,7 @@ window.gavStartup=(async function () {
   }
   $('#backup').onclick=()=>{
     const file=new Blob([Work.encode(S)],{type:'application/json'});
-    const a=el('a',{href:URL.createObjectURL(file),download:'GPS-Area-Viewer.web16.json'});
+    const a=el('a',{href:URL.createObjectURL(file),download:'GPS-Area-Viewer.web17.json'});
     document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
   };
   $('#projectSave').onclick=$('#backup').onclick;
@@ -180,6 +180,7 @@ window.gavStartup=(async function () {
   if (!own(LAYERS, S.set.layer)) S.set.layer = 'sat';
   const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
   const map = L.map('map', { zoomControl: false, preferCanvas: true, zoomAnimation: !calm, fadeAnimation: !calm, maxZoom: 21 });
+  L.control.scale({imperial:false,position:'bottomleft'}).addTo(map);
   map.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');
   const Tools = L.Control.extend({ options: { position: 'topright' }, onAdd() {
     const d = L.DomUtil.create('div', 'leaflet-bar');
@@ -220,15 +221,17 @@ window.gavStartup=(async function () {
   }
   function draw() {
     shapes.clearLayers(); marks.clearLayers();
-    for (const t of S.tracks) {
+    for (const t of S.tracks.slice().reverse()) {
       // A track whose vertices are being edited is shown by the edit preview instead.
       if (!t.on || (pen && pen.id === t.id)) continue;
       // While drawing or editing, a tap on an existing shape only places or removes a point.
-      const pick = () => { if (pen) return; trackLimit=Math.max(trackLimit,S.tracks.indexOf(t)+1);openRow = t.id; tab('tracks', true); renderTracks(); const r = $(`[data-id="${t.id}"]`); if (r) r.scrollIntoView({ block: 'nearest' }); };
-      if (shut(t)) L.polygon([t.pts, ...t.holes], { stroke: false, fillColor: '#d6006a', fillOpacity: .2 }).on('click', pick).addTo(shapes);
+      const style=lineStyle(t);
+      const pick = () => { if (pen||cutting) return; trackLimit=Math.max(trackLimit,S.tracks.indexOf(t)+1);openRow = t.id; tab('tracks', true); renderTracks(); const r = $(`[data-id="${t.id}"]`); if (r) r.scrollIntoView({ block: 'nearest' }); };
+      if (shut(t)) L.polygon([t.pts, ...t.holes], { stroke: false, fillColor: style.color, fillOpacity: .2 }).on('click', pick).addTo(shapes);
       const lines = t.closed ? [t.pts, ...t.holes].map(r => r.concat([r[0]])) : [t.pts];
-      L.polyline(lines, { color: t.closed ? '#fff' : '#26180a', weight: 7, opacity: .9 }).on('click', pick).addTo(shapes);
-      L.polyline(lines, { color: t.closed ? '#d6006a' : '#ffd400', weight: 3.5, interactive: false }).addTo(shapes);
+      L.polyline(lines, { color: t.closed ? '#fff' : '#26180a', weight: style.weight+3,dashArray:style.dashArray, opacity: .9 }).on('click', pick).addTo(shapes);
+      const stroke=L.polyline(lines,{...style,interactive:false}).addTo(shapes);
+      if(S.set.labels)stroke.bindTooltip(el('span',{textContent:t.name+' · '+(shut(t)?fa(m(t).area)+' / ':'')+fd(m(t).len)}),{permanent:true,direction:'center',className:'wp metric'});
       if(Array.isArray(t.links) && t.links.length) L.polyline(t.links,{color:'#007cc2',dashArray:'5 5',weight:4,interactive:false}).addTo(shapes);
       if (!t.closed) {
         if (virtual(t)) L.polyline([t.pts[t.pts.length - 1], t.pts[0]], { color: '#fff', weight: 3.5, dashArray: '7 8', interactive: false }).addTo(shapes);
@@ -263,6 +266,141 @@ window.gavStartup=(async function () {
   const ro = new ResizeObserver(() => { map.invalidateSize({ animate: false, pan: true }); neatSoon(); }); ro.observe($('#map'));
   matchMedia('(prefers-color-scheme:dark)').addEventListener('change', () => setTheme());
   if (document.fonts) document.fonts.ready.then(neatSoon);
+  // The first checked layer in list order is the base for Difference.
+  let cutting=null,watch=null;
+  const lineStyle=t=>({
+    color:/^#[0-9a-f]{6}$/i.test(t.color)?t.color:(t.closed?'#d6006a':'#ffd400'),
+    weight:[2,4,6,8].includes(t.width)?t.width:4,
+    dashArray:t.pattern==='dash'?'12 8':t.pattern==='dot'?'2 8':null
+  });
+  function reorder(id,index){
+    if(pen||cutting)return toast('Finish editing first.');
+    const from=S.tracks.findIndex(t=>t.id===id);
+    if(from<0||from===index||index<0||index>=S.tracks.length)return;
+    snap();const list=S.tracks.slice();list.splice(index,0,list.splice(from,1)[0]);
+    S.tracks=list;render();
+  }
+  function layerControls(r,t,open){
+    const head=r.firstElementChild,handle=el('button',{className:'grasp',title:'Drag layer or click to expand',textContent:'⠿',draggable:true});
+    handle.style.borderColor=lineStyle(t).color;
+    handle.onclick=()=>head.querySelector('.nm').click();
+    handle.ondragstart=e=>{e.dataTransfer.setData('application/x-gav-layer',String(t.id));e.dataTransfer.effectAllowed='move';};
+    head.prepend(handle);
+    r.ondragover=e=>{if([...e.dataTransfer.types].includes('application/x-gav-layer')){e.preventDefault();r.classList.add('target');}};
+    r.ondragleave=()=>r.classList.remove('target');
+    r.ondrop=e=>{
+      r.classList.remove('target');
+      const id=Number(e.dataTransfer.getData('application/x-gav-layer'));
+      if(id){e.preventDefault();reorder(id,S.tracks.findIndex(x=>x.id===t.id));}
+    };
+    if(!open)return;
+    const change=patch=>{
+      if(pen||cutting)return toast('Finish editing first.');
+      snap();S.tracks=S.tracks.map(x=>x.id===t.id?{...x,...patch}:x);render();
+    };
+    const selector=(title,key,items,value)=>{
+      const s=el('select',{title,className:'text',onchange:e=>change({[key]:key==='width'?+e.target.value:e.target.value})});
+      s.setAttribute('aria-label',title);
+      for(const [v,label] of items)s.append(el('option',{value:v,textContent:label}));
+      s.value=value;return s;
+    };
+    const move=(n,label)=>el('button',{className:'btn',textContent:label,onclick:()=>reorder(t.id,S.tracks.findIndex(x=>x.id===t.id)+n)});
+    r.append(el('div',{className:'layerEdit'},
+      el('input',{type:'color',title:'Line colour',value:lineStyle(t).color,onchange:e=>change({color:e.target.value})}),
+      selector('Pattern','pattern',[['solid','Solid'],['dash','Dashed'],['dot','Dotted']],t.pattern||'solid'),
+      selector('Width','width',[2,4,6,8].map(n=>[n,n+' px']),lineStyle(t).weight),
+      move(-1,'↑ Up'),move(1,'↓ Down')));
+  }
+  function publish(inputs,parts,name){
+    if(!parts.length)return toast('The result has no area. Original layers unchanged.');
+    if(inputs.some(t=>!S.tracks.includes(t)))return toast('Selection changed. Please try again.');
+    const src=[...new Set(inputs.map(t=>t.src).filter(Boolean))].join(' · ');
+    const result=parts.map((part,i)=>({...part,src,on:true,id:seq++,held:null,color:'#008a78',name:name+(parts.length>1?' '+(i+1):'')}));
+    G.assertValid(result);
+    snap();S.tracks=result.concat(S.tracks.map(t=>inputs.includes(t)?{...t,on:false}:t));
+    openRow=null;render();fit(result.map(t=>t.pts));body.scrollTop=0;
+    toast('Created '+plural(result.length,'layer')+'. Originals switched off.',true);
+  }
+  function cancelCut(){
+    cutting=null;$('#cutHint').hidden=true;sketch.clearLayers();
+    map.doubleClickZoom.enable();$('#map').classList.remove('drawing');
+  }
+  async function overlay(op,a,b,p,q){
+    const signal=begin('Calculating boundaries');bar.removeAttribute('value');
+    try{
+      const parts=await execute({kind:'overlay',op,a,b,p,q},signal,()=>{});
+      if(!signal.aborted)publish(b?[a,b]:[a],parts,op[0].toUpperCase()+op.slice(1)+' · '+a.name);
+    }catch(e){toast(signal.aborted?'Cancelled':e.message);}
+    finally{finish();}
+  }
+  function cutPoint(e){
+    const x=e.latlng.wrap(),q=[x.lat,x.lng];
+    if(!cutting.p){
+      cutting.p=q;L.circleMarker(q,{radius:6,color:'#008a78',fillOpacity:1,interactive:false}).addTo(sketch);
+      $('#cutText').textContent='Tap the second point. The line extends in both directions.';return;
+    }
+    const {a,p}=cutting;cancelCut();overlay('split',a,null,p,q);
+  }
+  $('#stopCut').onclick=cancelCut;
+  $('#operationType').onchange=()=>{
+    const op=$('#operationType').value;
+    $('#vertexRow').hidden=op!=='divide';
+    $('#opTip').textContent={
+      divide:'Select one open track. The split vertex belongs to both pieces.',
+      merge:'Select two open tracks with one matching pair of ends within gap tolerance.',
+      split:'Select one polygon, then tap two points to define a straight cutting line.',
+      union:'Select two polygons to combine their areas.',
+      intersection:'Select two polygons to retain only shared land.',
+      difference:'The second checked polygon is subtracted from the first in list order.'
+    }[op];
+  };
+  $('#operate').onclick=()=>{
+    if(pen||task||cutting)return toast('Finish the current operation first.');
+    const op=$('#operationType').value,selected=S.tracks.filter(t=>t.on),[a,b]=selected;
+    const n=['divide','split'].includes(op)?1:2;
+    if(selected.length!==n)return toast('Check exactly '+plural(n,'layer')+'.');
+    try{
+      if(op==='divide')return publish([a],Layers.divide(a,Number($('#vertex').value)-1),'Split · '+a.name);
+      if(op==='merge')return publish([a,b],[Layers.merge(a,b,S.set.tol)],a.name+' + '+b.name);
+      if(!a.closed||b&&!b.closed)return toast('Choose closed polygons.');
+      if(op==='split'){
+        cutting={a};$('#cutHint').hidden=false;$('#cutText').textContent='Tap the first point of the cutting line.';
+        map.doubleClickZoom.disable();$('#map').classList.add('drawing');if(small.matches)height(0);fit([a.pts]);return;
+      }
+      overlay(op,a,b);
+    }catch(e){toast(e.message);}
+  };
+  function stopGPS(){
+    if(watch!==null)navigator.geolocation.clearWatch(watch);
+    watch=null;$('#pauseGPS').hidden=true;
+    if(pen)penBar();
+  }
+  $('#pauseGPS').onclick=stopGPS;
+  $('#recordGPS').onclick=()=>{
+    if(pen||task||cutting)return toast('Finish editing first.');
+    if(!window.isSecureContext||!navigator.geolocation)return toast('Live GPS requires HTTPS or localhost and location access.');
+    penStart('track');pen.gps=true;
+    const session=pen;
+    const fail=e=>{
+      if(pen!==session||watch===null)return;
+      stopGPS();if(!pen.pts.length)penStop();toast(e.message||'Location unavailable');
+    };
+    $('#pauseGPS').hidden=false;
+    try{
+      watch=navigator.geolocation.watchPosition(({coords:c})=>{
+        if(pen!==session||watch===null)return;
+        session.accuracy=Math.round(c.accuracy);
+        const p=[c.latitude,c.longitude],last=session.pts.at(-1);
+        if(!G.coordOK(p)||c.accuracy>50||last&&G.dist(last,p)<3){penBar();return;}
+        session.future.length=0;session.pts.push(p);
+        if(!last)map.setView(p,17);else map.panTo(p,{animate:false});
+        penRender();
+      },fail,{enableHighAccuracy:true,maximumAge:0,timeout:30000});
+      penBar();
+    }catch(e){stopGPS();penStop();toast(e.message);}
+  };
+  addEventListener('pagehide',stopGPS);
+
   /* ---------- Rendering ---------- */
   function renderRead() {
     const t = totals(), line = !t.b.length && t.o.length, a = fmt(t.area, G.AREA[S.set.ua]);
@@ -302,6 +440,7 @@ window.gavStartup=(async function () {
         kind === 'tracks' ? el('button', { className: 'btn', textContent: 'Edit vertices', onclick: () => penStart('edit', o) }) : null,
         el('button', { className: 'btn danger', textContent: 'Remove', onclick: () => { snap(); S[kind] = S[kind].filter(x => x.id !== o.id); render(); toast(`Removed ${o.name}`, true); } }))));
     }
+    if(kind==='tracks')layerControls(r,o,open);
     return r;
   }
   let trackLimit=100,pointLimit=100;
@@ -340,7 +479,7 @@ window.gavStartup=(async function () {
     $('#pall').textContent = n && n === S.points.length ? 'Select none' : 'Select all';
     $('#prm').disabled = !n; $('#ptrack').disabled = n < 2; $('#ring').disabled = n < 3;
   }
-  const FORMATS = [['pdf', 'PDF sketch map'], ['png', 'Map image'], ['kml', 'KML'], ['kmz', 'KMZ'], ['shp', 'Shapefile (zipped)']];
+  const FORMATS = [['pdf', 'PDF sketch map'], ['png', 'Map image'], ['kml', 'KML'], ['kmz', 'KMZ'], ['shp', 'Shapefile (zipped)'],['xlsx','Excel coordinates'],['csv','CSV coordinates']];
   const canShare = (() => { try { return matchMedia('(pointer:coarse)').matches && navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.png', { type: 'image/png' })] }); } catch (e) { return false; } })();
   for (const [id, label] of FORMATS) {
     const go = share => async e => { const b = e.currentTarget; b.disabled = true; try { await output(id, share); } catch (x) { toast(x.message || 'The export did not finish. Try again.'); } b.disabled = !has(); };
@@ -401,7 +540,7 @@ window.gavStartup=(async function () {
     past.length=timeline.future.length=0;
     openRow=null;picked.clear();dismissed=false;
     $('#importDetails').textContent='';$('#importWarnings').hidden=true;
-    for(const k of ['merge','close','names'])$('#'+k).checked=S.set[k];
+    for(const k of ['merge','close','names','labels'])$('#'+k).checked=S.set[k];
     for(const k of ['ua','ud','tol'])$('#'+k).value=S.set[k];
     for(const i of $$('#methods input'))i.checked=i.value===S.set.method;
     setLayer(S.set.layer);tab(TABS.includes(S.set.tab)?S.set.tab:'tracks',true);
@@ -416,7 +555,7 @@ window.gavStartup=(async function () {
     S.project=name;buttons();save();await refreshProjects();report('Saved “'+name+'”.');
   }
   $('#manage').onclick=()=>{
-    if(pen)return toast('Finish or cancel drawing first.');
+    if(pen||cutting)return toast('Finish or cancel drawing first.');
     $('#savedList').replaceChildren();copies=[];
     $('#projectName').value=(S.project||S.title||'').slice(0,100);
     $('#keep').disabled=!database;
@@ -444,12 +583,13 @@ window.gavStartup=(async function () {
     q={...q,method:S.set.method,close:S.set.close,tol:S.set.tol,merge:S.set.merge};
     let worker;
     if(!local&&window.Worker){
-      try{worker=new Worker(new URL('js/worker.js?v=web-16',document.baseURI));}catch{}
+      try{worker=new Worker(new URL('js/worker.js?v=web-17.1',document.baseURI));}catch{}
     }
     if(!worker){
       $('#operation').textContent='Local processing · cancel between steps';
       await new Promise(ok=>setTimeout(ok,40));
       if(signal.aborted)throw aborted();
+      if(q.kind==='overlay')return q.op==='split'?Layers.split(q.a,q.p,q.q):Layers.clip(q.a,q.b,q.op);
       if(q.kind==='coverage')return {stats:G.coverage(q.tracks,q.method)};
       const result=q.kind==='join'?G.join(q.tracks,q.tol,true):q.kind==='backup'?Work.parse(await q.file.text()):
         await IO.read(q.file.name,await q.file.arrayBuffer(),q.merge,q.tol);
@@ -480,6 +620,7 @@ window.gavStartup=(async function () {
     return t;
   }
   async function load(files){
+    if(cutting)return toast("Cancel the cutting line first.");
     if(!files.length||task||shelf.open||$('#dlg').open)return;
     if(pen)return toast('Finish or cancel editing before importing.');
     const signal=begin('Importing GPS data');
@@ -556,6 +697,7 @@ window.gavStartup=(async function () {
   $('#undo').onclick=()=>undo();$('#redo').onclick=()=>undo(true);
   addEventListener('keydown', e => {
     if(document.querySelector('dialog[open]'))return;
+    if(cutting&&e.key==='Escape'){cancelCut();return;}
     // While drawing: Escape cancels, Enter (with nothing focused) finishes, and Ctrl+Z removes the last point instead of undoing the project.
     if (pen && !/INPUT|SELECT/.test(e.target.tagName) && !$('#dlg').open) {
       if (e.key === 'Escape') { e.preventDefault(); penCancel(); return; }
@@ -568,10 +710,10 @@ window.gavStartup=(async function () {
   });
   $('#all').onclick = () => { snap(); const on = !S.tracks.some(t => t.on); S.tracks = S.tracks.map(t => ({ ...t, on })); render(); };
   $('#rmsel').onclick = () => { const n = S.tracks.filter(t => t.on).length; snap(); S.tracks = S.tracks.filter(t => !t.on); render(); toast(`Removed ${plural(n, 'track')}`, true); };
-  $('#clear').onclick = () => { $('#importDetails').textContent=''; $('#importWarnings').hidden=true; if(pen) penCancel(); snap(); Object.assign(S, { tracks: [], points: [], title: '',project:'' }); if (pin) { pin.remove(); pin = null; } dismissed = false; render(); saveNow(); toast('Working map cleared', true); };
+  $('#clear').onclick = () => { if(cutting)cancelCut(); $('#importDetails').textContent=''; $('#importWarnings').hidden=true; if(pen) penCancel(); snap(); Object.assign(S, { tracks: [], points: [], title: '',project:'' }); if (pin) { pin.remove(); pin = null; } dismissed = false; render(); saveNow(); toast('Working map cleared', true); };
   $('#tol').onchange = e => { const v = Number(e.target.value.replace(',', '.')); if (v > 0 && v <= 5000) S.set.tol = v; else toast('Enter a gap tolerance between 0 and 5,000 metres.'); e.target.value = S.set.tol; save(); };
   $('#join').onclick = async () => {
-    if(pen||task)return toast('Finish the current operation first.');
+    if(pen||task||cutting)return toast('Finish the current operation first.');
     const signal=begin('Joining selected tracks');
     let r;
     try{
@@ -584,14 +726,35 @@ window.gavStartup=(async function () {
     }catch(e){return toast(signal.aborted?'Join cancelled. Map unchanged.':e.message);}
     finally{finish();}
     if (!r.open) return toast('Select at least one open path with two or more points to join.');
+    // Only the single selected, reciprocally matched loop may offer a trim.
+    const selected=r.tracks.filter(t=>t.on&&!t.closed);
+    if(r.crossed===1&&r.open===1&&selected.length===1){
+      const original=selected[0],repair=G.endCrossing(original,S.set.tol);
+      if(repair){
+        const part={closed:true,pts:repair.pts,holes:[]};
+        const value=G.measureTrack(part,true,'geodesic');
+        const message=[
+          'The first and last segments of “'+original.name+'” cross.',
+          'Intersection (lat, lon)  '+repair.point.map(x=>x.toFixed(8)).join(', '),
+          'Trim '+repair.start.toFixed(2)+' m from the start and '+repair.end.toFixed(2)+' m from the end?',
+          'WGS84 estimate  '+fa(value.area)+' · '+fd(value.len),
+          'OK creates a polygon copy and switches off the original. Cancel keeps the recorded path open.'
+        ].join('\n\n');
+        if(confirm(message)){
+          const source=S.tracks.find(t=>t.id===original.id);
+          if(source)return publish([source],[part],original.name+' · Trimmed boundary');
+        }
+        return toast('Original path kept open. No points changed.');
+      }
+    }
     snap(); S.tracks = r.tracks; render(); body.scrollTop = 0;
     const say = [r.closed && `Closed ${plural(r.closed, 'boundary', 'boundaries')}`, r.joined && `Joined ${plural(r.joined, 'longer open path')}`, r.held && `${plural(r.held, 'path')} left open`].filter(Boolean).join('. ');
     toast(say + '.' + (r.crossed ? ' Invalid boundaries were left open.' : ''), true);
   };
-  for (const k of ['merge', 'close', 'names']) { const i = $('#' + k); i.checked = S.set[k]; i.onchange = () => { S.set[k] = i.checked; render(); }; }
+  for (const k of ['merge', 'close', 'names', 'labels']) { const i = $('#' + k); i.checked = S.set[k]; i.onchange = () => { S.set[k] = i.checked; render(); }; }
   $('#tol').value = S.set.tol;
   // Units only change the numbers on screen, so skip the map redraw.
-  for (const [id, src] of [['ua', G.AREA], ['ud', G.DIST]]) { const s = $('#' + id); for (const k in src) s.append(el('option', { value: k, textContent: src[k][1], title: src[k][0] })); s.value = S.set[id]; s.onchange = () => { S.set[id] = s.value; renderRead(); renderLists(); renderExport(); save(); }; }
+  for (const [id, src] of [['ua', G.AREA], ['ud', G.DIST]]) { const s = $('#' + id); for (const k in src) s.append(el('option', { value: k, textContent: src[k][1], title: src[k][0] })); s.value = S.set[id]; s.onchange = () => { S.set[id] = s.value; renderRead(); renderLists(); renderExport(); if(S.set.labels)draw();save(); }; }
   for (const k in G.METHODS) { const i = el('input', { type: 'radio', name: 'method', value: k, checked: S.set.method === k, onchange: () => { S.set.method = k; render(); } }); $('#methods').append(el('label', { className: 'opt' }, i, el('span', { textContent: G.METHODS[k].name }, el('small', { textContent: G.METHODS[k].note })))); }
   const boxes = a => $$(`.dms[data-axis=${a}] input`), hem = a => $(`.dms[data-axis=${a}] .hem`);
   const HEM = { N: 'north', S: 'south', E: 'east', W: 'west' }, setHem = (b, h) => { b.textContent = h; b.setAttribute('aria-label', 'Hemisphere: ' + HEM[h]); };
@@ -656,7 +819,8 @@ window.gavStartup=(async function () {
     else if (!n) s = 'Tap the map to place the first point.';
     else if (poly) { if (n < 3) s = `${plural(n, 'point')}. A polygon needs at least 3.`; else if(G.validatePolygon(pen.pts)) s=G.validatePolygon(pen.pts); else { const v = ms(true); s = `${plural(n, 'point')}, ${fa(v.area)}, ${fd(v.len)} around`; } }
     else s = n < 2 ? '1 point. Tap again to continue the line.' : `${plural(n, 'point')}, ${fd(ms(false).len)}`;
-    $('#drawmsg').textContent = s; $('.seg').hidden = edit;
+    if(watch!==null)s='● Recording · '+plural(n,'fix','fixes')+' · '+(pen.accuracy!==undefined?'±'+pen.accuracy+' m':'Waiting for GPS')+(n>1?' · '+fd(ms(false).len):'')+(pen.accuracy>50?' · Low accuracy, fix skipped':'');
+    $('#drawmsg').textContent = s; $('.seg').hidden = edit||watch!==null;
     for (const [id, on] of [['#mtrack', pen.mode === 'track'], ['#mpoly', poly], ['#dtrack', pen.mode === 'track'], ['#dpoly', poly]]) $(id).setAttribute('aria-pressed', on);
     $('#dundo').textContent = edit ? 'Undo edit' : 'Undo point';
     $('#dundo').disabled = edit ? !pen.log.length : !n;
@@ -687,10 +851,11 @@ window.gavStartup=(async function () {
     if (poly && pts.length > 2) L.polygon(pts, { stroke: false, fillColor: BLUE, fillOpacity: .18, interactive: false }).addTo(sketch);
     L.polyline(path, { color: '#fff', weight: 7, opacity: .9, interactive: false }).addTo(sketch);
     L.polyline(path, { color: BLUE, weight: 3.5, interactive: false }).addTo(sketch);
-    pts.forEach((p, i) => L.circleMarker(p, { radius: poly && i === 0 ? 8 : 5, color: BLUE, weight: 2.5, fillColor: '#fff', fillOpacity: 1, interactive: false }).addTo(sketch));
+    pts.forEach((p, i) => (!pen.gps||i===pts.length-1||i%Math.max(1,Math.ceil(pts.length/200))===0)&&L.circleMarker(p, { radius: poly && i === 0 ? 8 : 5, color: BLUE, weight: 2.5, fillColor: '#fff', fillOpacity: 1, interactive: false }).addTo(sketch));
     rubber.addTo(sketch); penBar();
   }
   function penStart(mode, t) {
+    if(cutting||watch!==null)return toast('Finish the active operation first.');
     if (pen) {
       if (pen.mode === 'edit' || mode === 'edit') return toast('Finish or cancel the current edit first.');
       pen.mode = mode; return penRender(); // switching between track and polygon keeps the points
@@ -704,7 +869,7 @@ window.gavStartup=(async function () {
     penRender();
   }
   function penStop() {
-    if (!pen) return; gestureEnd(false); const up = pen.up; pen = null;buttons();save();
+    if (!pen) return; stopGPS();gestureEnd(false); const up = pen.up; pen = null;buttons();save();
     sketch.clearLayers(); rubber.setLatLngs([]); map.doubleClickZoom.enable(); $('#map').classList.remove('drawing'); $('#drawbar').hidden = true;
     ['#dtrack', '#dpoly'].forEach(s => $(s).setAttribute('aria-pressed', 'false'));
     showEmpty(); draw();
@@ -757,13 +922,13 @@ window.gavStartup=(async function () {
     }
     if (pts.length < (poly ? 3 : 2)) return toast(poly ? 'A polygon needs at least 3 points.' : 'A track needs at least 2 points.');
     if(poly && G.validatePolygon(pts)) return toast(G.validatePolygon(pts));
-    const base = poly ? 'Drawn polygon' : 'Drawn track', name = `${base} ${nextNum(base)}`;
+    const base = poly ? 'Drawn polygon' : pen.gps?'GPS track':'Drawn track', name = `${base} ${nextNum(base)}`;
     snap(); S.tracks = S.tracks.concat([{ id: seq++, name, src: '', on: true, held: null, closed: poly, holes: [], pts:poly?G.ring(pts):pts }]);
     penStop(); tab('tracks', true); render(); toast(`Added ${name}`, true);
   }
-  map.on('click', e => { if (!pen) return; if (pen.mode === 'edit') return editClick(e); const p = e.latlng.wrap(); pen.future.length=0;pen.pts.push([p.lat, p.lng]); penRender(); });
+  map.on('click', e => { if(cutting)return cutPoint(e);if(watch!==null)return;if (!pen) return; if (pen.mode === 'edit') return editClick(e); const p = e.latlng.wrap(); pen.future.length=0;pen.pts.push([p.lat, p.lng]); penRender(); });
   // Rubber band from the last point to the pointer (mouse only; touch has no hover).
-  map.on('mousemove', e => { if (pen && pen.mode !== 'edit' && pen.pts.length) rubber.setLatLngs([pen.pts[pen.pts.length - 1], e.latlng]); });
+  map.on('mousemove', e => { if (watch===null && pen && pen.mode !== 'edit' && pen.pts.length) rubber.setLatLngs([pen.pts[pen.pts.length - 1], e.latlng]); });
   map.on('mouseout', () => rubber.setLatLngs([]));
   // After a pan or zoom, the set of dots that fit on screen changes.
   map.on('moveend', () => { if (pen && pen.mode === 'edit' && !(gesture && gesture.active)) penRender(); });
@@ -898,13 +1063,18 @@ window.gavStartup=(async function () {
     if(pen) throw Error('Finish or cancel drawing before exporting');
     G.assertValid(tr);
     if(t.error && ['pdf','png'].includes(id)) throw Error(t.error);
-    const d = () => ({ title: name, multi:t.b.length>1, overlap:fa(t.overlap), gross:fa(t.gross), points: S.points, names: S.set.names, area: fa(t.area), perim: fd(t.perim), openLen: t.o.length ? fd(t.open) : '', method: G.METHODS[S.set.method].name, date: new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }), tracks: tr.map(x => ({ ...x, virtual: virtual(x), value: fa(m(x).area) })) });
+    const d = () => ({ title: name, orientation:$('#orientation').value,author:$('#author').value.trim(),note:$('#surveyNote').value.trim(),labels:$('#pdfLabels').checked, multi:t.b.length>1, overlap:fa(t.overlap), gross:fa(t.gross), points: S.points, names: S.set.names, area: fa(t.area), perim: fd(t.perim), openLen: t.o.length ? fd(t.open) : '', method: G.METHODS[S.set.method].name, date: new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }), tracks: tr.map(x => ({ ...x, virtual: virtual(x), value: shut(x)?fa(m(x).area):fd(m(x).len) })) });
     let data, ext = id, type, note = '';
     if (id === 'pdf') { data = await Sheet.sketch(d()); type = 'application/pdf'; }
     else if (id === 'png') {
       toast('Making the map image\u2026'); const r = await Sheet.image(d(), LAYERS[S.set.layer]); data = r.blob; type = 'image/png';
       if (!r.tiles) note = ' without a map background, which could not be loaded';
       else if (r.partial) note = ', but some map tiles did not load, so the background has gaps';
+    }
+    else if(id==='csv'||id==='xlsx'){
+      const rows=Table.rows(tr,S.points);
+      data=id==='csv'?Table.csv(rows):await Table.xlsx(rows);
+      type=id==='csv'?'text/csv;charset=utf-8':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
     }
     else if (id === 'kml') { data = IO.toKML(name, tr, S.points); type = 'application/vnd.google-earth.kml+xml'; }
     else if (id === 'kmz') { data = await IO.toKMZ(name, tr, S.points); type = 'application/vnd.google-earth.kmz'; }
@@ -949,7 +1119,7 @@ window.gavStartup=(async function () {
   const d=restored?.drawing;
   if(d&&Array.isArray(d.pts)&&d.pts.every(G.coordOK)&&['edit','polygon','track'].includes(d.mode)&&
      (d.mode!=='edit'||(S.tracks[d.index]&&Array.isArray(d.log)&&d.pts.length>=2))){
-    penStart(d.mode,S.tracks[d.index]);pen.pts=d.pts;pen.log=d.log||[];penRender();toast('Recovered unfinished drawing');
+    penStart(d.mode,S.tracks[d.index]);pen.gps=d.gps===true;pen.pts=d.pts;pen.log=d.log||[];penRender();toast('Recovered unfinished drawing');
   }else if(restored&&(S.tracks.length||S.points.length))toast('Recovered working map');
-  window.gavStarted='web-16';
+  window.gavStarted='web-17.1';
 })();

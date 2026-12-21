@@ -1,8 +1,8 @@
-// web-16
+// web-17.1
 // Load one release in dependency order, including when opened directly from disk.
 (function(){
   'use strict';
-  const version='web-16';
+  const version='web-17.1';
   const root=new URL('../',document.currentScript.src);
   const tests=document.currentScript.dataset.page==='tests';
   const status=document.getElementById('boot');
@@ -33,7 +33,7 @@
   }
   (async()=>{
     if(status.dataset.version!==version) throw Error('Page version mismatch');
-    for(const [name,key] of [['geo','Geo'],['io','IO'],['work','Work'],['sheet','Sheet']]){
+    for(const [name,key] of [['geo','Geo'],['layers','Layers'],['table','Table'],['io','IO'],['work','Work'],['sheet','Sheet']]){
       await load('js/'+name+'.js');
       if(window[key]?.release!==version) throw Error('Wrong version of '+name+'.js');
     }

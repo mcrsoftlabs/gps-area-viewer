@@ -1,14 +1,14 @@
 (async()=>{
-  if(window.gavReady!=='web-16'){
+  if(window.gavReady!=='web-17.1'){
     const notice=document.createElement('p');
     notice.style.cssText='position:fixed;inset:0;z-index:5000;padding:8%;background:white;color:#12392e';
-    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v16.';
+    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v17.1.';
     document.body.append(notice);
     if('serviceWorker' in navigator && location.protocol!=='file:')
       navigator.serviceWorker.register(new URL('../sw.js',document.currentScript.src).href,{updateViaCache:'none'}).catch(console.warn);
     return;
   }
-  window.gavStarted='web-16';
+  window.gavStarted='web-17.1';
   const tests=[],test=(name,run)=>tests.push({name,run});
   const check=v=>{if(!v) throw Error('Assertion failed');};
   const near=(v,w,t=.01)=>check(Math.abs(v-w)<t);
@@ -150,7 +150,7 @@
   }
   if(typeof Worker!=='undefined'&&location.protocol!=='file:'){
     const runWorker=q=>new Promise((ok,no)=>{
-      const w=new Worker('../js/worker.js?v=web-16');
+      const w=new Worker('../js/worker.js?v=web-17.1');
       const timeout=setTimeout(()=>finish(Error('Worker timeout')),15000);
       function finish(e,result){clearTimeout(timeout);w.terminate();if(e)no(e);else ok(result);}
       w.onerror=e=>finish(Error(e.message));
@@ -162,11 +162,64 @@
       const data=await runWorker({kind:'import',file});
       check(data.tracks[0].name==='A & B'&&data.measured[0].value.len>100000);
     });
+    test('Worker Excel import',async()=>{
+      const raw=await Table.xlsx(Table.rows([],[{name:'പേപ്പാറ',p:r[0]}]));
+      const data=await runWorker({kind:'import',file:new File([raw],'demo.xlsx')});
+      check(data.points[0].name==='പേപ്പാറ');
+    });
+    test('Worker polygon overlay',async()=>{
+      const data=await runWorker({kind:'overlay',a:t,b:t,op:'union'});
+      check(data.length===1);
+    });
     test('Worker join',async()=>{
       const data=await runWorker({kind:'join',tracks:[path(r.concat([r[0]]))]});
       check(data.closed===1&&data.measured[0].value.area>0);
     });
   }
+  const A=poly(box(77,8,.02,.02)),B=poly(box(77.01,8,.02,.02));
+  const fieldArea=items=>items.reduce((sum,x)=>sum+Geo.measureTrack(x,true,'geodesic').area,0);
+  const overlay=(op,x=A,y=B)=>Layers.clip(x,y,op);
+  test('Union removes shared edge',()=>near(fieldArea(overlay('union')),area(box(77,8,.03,.02)),1));
+  test('Intersection parcel',()=>near(fieldArea(overlay('intersection')),area(box(77.01,8,.01,.02)),1));
+  test('Difference in list order',()=>check(Geo.bounds([overlay('difference')[0].pts]).e===77.01));
+  test('Enclosed difference creates hole',()=>check(overlay('difference',A,poly(box(77.005,8.005,.005,.005)))[0].holes.length===1));
+  test('Identical boundary difference',()=>check(!overlay('difference',A,A).length));
+  test('Opposite winding',()=>check(overlay('intersection',A,poly(A.pts.slice().reverse())).length===1));
+  test('Separate union keeps both parcels',()=>check(overlay('union',A,poly(box(77.1,8))).length===2));
+  test('Touch only has no common area',()=>check(!overlay('intersection',A,poly(box(77.02,8))).length));
+  test('Point contact keeps two rings',()=>check(overlay('union',A,poly(box(77.02,8.02))).length===2));
+  test('Split across a parcel',()=>check(Layers.split(A,[8.01,77],[8.01,77.01]).length===2));
+  test('Split crossing a hole',()=>check(Layers.split(poly(A.pts,[box(77.005,8.005)]),[8.01,77],[8.01,77.01]).length===2));
+  test('Missed cut rejected',()=>rejects(()=>Layers.split(A,[9,77],[9,78])));
+  test('Track split shares vertex',()=>{const [a,b]=Layers.divide(path(r),2);check(a.pts.at(-1)===b.pts[0]&&b.pts.length===2);});
+  test('Endpoint split refused',()=>rejects(()=>Layers.divide(path(r),0)));
+  test('Track merge reverses when needed',()=>check(Layers.merge(path(r.slice(0,2)),path([r[2],r[1]]),5).pts.length===3));
+  test('Distant manual merge rejected',()=>rejects(()=>Layers.merge(path(r.slice(0,2)),path(r.slice(2)),5)));
+  test('Malayalam CSV quoted fields',()=>{const name='പേപ്പാറ, "A"';check(Table.convert(Table.parse(Table.csv(Table.rows([],[{name,p:r[0]}])))).points[0].name===name);});
+  test('CSV polygon with hole',()=>check(Table.convert(Table.parse(Table.csv(Table.rows([poly(r,[h])],[])))).tracks[0].holes.length===1));
+  test('CSV rejects missing longitude',()=>rejects(()=>Table.convert(Table.parse('Lat,Lon\n8,\n'))));
+  test('CSV formula escape',()=>check(Table.csv([['=1+1']]).includes("'=1+1")));
+  test('Excel coordinate workbook',async()=>{
+    const data=await Table.xlsx(Table.rows([A],[{name:'പേപ്പാറ',p:r[0]}]));
+    const result=await IO.read('sample.xlsx',data.buffer);
+    check(result.points[0].name==='പേപ്പാറ'&&result.tracks[0].closed);
+  });
+  test('Styles retained in project backup',()=>check(Work.parse(Work.encode({tracks:[{...t,color:'#009988',pattern:'dash'}],points:[]})).tracks[0].pattern==='dash'));
+  test('Landscape PDF with survey note',async()=>{
+    const data=await Sheet.sketch({title:'പേപ്പാറ',orientation:'landscape',labels:true,note:'Survey',author:'MCR',tracks:[{...A,value:'1 ha',pattern:'dash'}],points:[],area:'1 ha',perim:'1 km',method:'WGS84',date:'Test'});
+    check(data.length>5000);
+  });
+  const over=path([[8.000003,77],[7.999,77],[7.999,77.001],[8,77.001],[8,76.999997]]);
+  test('Overshoot stays open until confirmed',()=>{const j=Geo.join([over],20,true);check(j.crossed===1&&!j.tracks[0].closed);});
+  test('Short crossing gives validated copy',()=>{
+    const before=JSON.stringify(over),fix=Geo.endCrossing(over,20);
+    check(fix&&fix.start<1&&fix.end<1&&!Geo.validatePolygon(fix.pts)&&JSON.stringify(over)===before);
+    near(fix.point[0],8,1e-10);near(fix.point[1],77,1e-10);
+  });
+  test('No crossing suggestion outside tolerance',()=>check(!Geo.endCrossing(over,.1)));
+  test('Long overshoot remains open',()=>check(!Geo.endCrossing(path([[8.00003,77],...over.pts.slice(1)]),20)));
+  test('No trim for estimated connectors',()=>check(!Geo.endCrossing({...over,links:[[r[0],r[1]]]},20)));
+  test('Internal crossing still rejected',()=>check(!Geo.endCrossing(path([over.pts[0],over.pts[1],[7.9999,77.0008],[7.9991,77.0008],[7.9999,77.0002],...over.pts.slice(2)]),20)));
   const lines=[];let failed=0;
   for(const {name,run} of tests)try{await run();lines.push('PASS  '+name);}catch(e){failed++;lines.push('FAIL  '+name+'  '+e.message);}
   const report=[(tests.length-failed)+'/'+tests.length+' passed',...lines].join('\n');

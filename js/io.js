@@ -201,6 +201,7 @@
     if(!buf.byteLength || buf.byteLength>MAX) throw Error('Choose a non-empty file up to 64 MiB');
     const merge={merge:enabled===true,tol:Number.isFinite(tol)?Math.max(0,Math.min(tol,5000)):0,links:[],skipped:0};
     const ext = name.split('.').pop().toLowerCase(), b = new Uint8Array(buf);
+    if(ext==='xlsx'||ext==='csv')return root.Table.convert(ext==='xlsx'?await root.Table.read(buf):root.Table.parse(decode(buf)));
     if(!/^(gpx|kml|kmz|gdb|xml)$/.test(ext)) throw Error('Unsupported file extension');
     if((ext==='kmz')!==(b[0]===80 && b[1]===75)) throw Error('File content does not match KMZ extension');
     if(ext!=='gdb' && b[0]===77 && b[1]===115 && b[2]===82) throw Error('Use the .gdb extension');
@@ -325,5 +326,5 @@ ${points.map(w => `<Placemark><name>${esc(w.name)}</name><Point><coordinates>${c
     const out = new Uint8Array(len); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; }
     return out;
   }
-  root.IO = { release:'web-16', MAX, read, gdb, toKML, toKMZ, toSHP, toPDF };
+  root.IO = { release:'web-17.1', MAX, extract, read, gdb, toKML, toKMZ, toSHP, toPDF };
 })(typeof window !== 'undefined' ? window : globalThis);

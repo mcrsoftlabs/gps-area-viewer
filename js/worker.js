@@ -1,8 +1,8 @@
-// web-16 · Dedicated, disposable worker. No project storage or network uploads.
+// web-17.1 · Dedicated, disposable worker. No project storage or network uploads.
 self.window=self;
 importScripts('../vendor/geographiclib.js','../vendor/jszip.js','../vendor/sax.js',
-  'geo.js?v=web-16','io.js?v=web-16','work.js?v=web-16');
-if([Geo,IO,Work].some(x=>x.release!=='web-16')) throw Error('Worker version mismatch');
+  'geo.js?v=web-17.1','layers.js?v=web-17.1','table.js?v=web-17.1','io.js?v=web-17.1','work.js?v=web-17.1');
+if([Geo,IO,Work,Layers,Table].some(x=>x.release!=='web-17.1')) throw Error('Worker version mismatch');
 
 // Keep just the nodes used by IO, skipping elevations, timestamps and extensions.
 class Element {
@@ -11,9 +11,9 @@ class Element {
     this.parentNode=parent;
     this.children=[];
     this.textContent='';
-    if(attrs){this.lat=attrs.lat;this.lon=attrs.lon;}
+    if(attrs){this.attrs=attrs;}
   }
-  getAttribute(k){return this[k];}
+  getAttribute(k){return this.attrs?.[k];}
   getElementsByTagNameNS(_,tag){
     const list=[];
     function walk(node){
@@ -27,7 +27,7 @@ class Element {
   }
   getElementsByTagName(tag){return this.getElementsByTagNameNS('*',tag);}
 }
-const keep=new Set('wpt name trk trkseg trkpt rte rtept Placemark Polygon outerBoundaryIs innerBoundaryIs LinearRing coordinates Track coord LineString Point'.split(' '));
+const keep=new Set('sheet Relationship row c v t si wpt name trk trkseg trkpt rte rtept Placemark Polygon outerBoundaryIs innerBoundaryIs LinearRing coordinates Track coord LineString Point'.split(' '));
 self.DOMParser=class {
   parseFromString(s){
     const parser=sax.parser(true,{strictEntities:true}), doc=new Element('#document'),stack=[doc];
@@ -44,7 +44,7 @@ self.DOMParser=class {
     parser.onclosetag=()=>stack.pop();
     parser.ontext=parser.oncdata=text=>{
       const e=stack.at(-1);
-      if(e.localName==='name'||e.localName==='coordinates'||e.localName==='coord') e.textContent+=text;
+      if(e.localName==='t'||e.localName==='v'||e.localName==='name'||e.localName==='coordinates'||e.localName==='coord') e.textContent+=text;
     };
     try{
       for(let i=0;i<s.length;i+=65536){
@@ -64,6 +64,7 @@ self.DOMParser=class {
 self.onmessage=async({data:q})=>{
   try{
     let result;
+    if(q.kind==='overlay'){postMessage({result:q.op==='split'?Layers.split(q.a,q.p,q.q):Layers.clip(q.a,q.b,q.op)});return;}
     if(q.kind==='coverage'){
       try{postMessage({result:{stats:Geo.coverage(q.tracks,q.method)}});}
       catch(e){postMessage({result:{error:e.message}});}
