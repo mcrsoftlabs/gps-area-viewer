@@ -1,8 +1,8 @@
-// web-15.1
+// web-15.2
 // Load one release in dependency order, including when opened directly from disk.
 (function(){
   'use strict';
-  const version='web-15.1';
+  const version='web-15.2';
   const root=new URL('../',document.currentScript.src);
   const tests=document.currentScript.dataset.page==='tests';
   const status=document.getElementById('boot');

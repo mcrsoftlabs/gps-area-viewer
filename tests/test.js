@@ -1,14 +1,14 @@
 (async()=>{
-  if(window.gavReady!=='web-15.1'){
+  if(window.gavReady!=='web-15.2'){
     const notice=document.createElement('p');
     notice.style.cssText='position:fixed;inset:0;z-index:5000;padding:8%;background:white;color:#12392e';
-    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v15.1.';
+    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v15.2.';
     document.body.append(notice);
     if('serviceWorker' in navigator && location.protocol!=='file:')
       navigator.serviceWorker.register(new URL('../sw.js',document.currentScript.src).href,{updateViaCache:'none'}).catch(console.warn);
     return;
   }
-  window.gavStarted='web-15.1';
+  window.gavStarted='web-15.2';
   const tests=[],test=(name,run)=>tests.push({name,run});
   const check=v=>{if(!v) throw Error('Assertion failed');};
   const near=(v,w,t=.01)=>check(Math.abs(v-w)<t);
@@ -62,6 +62,40 @@
   test('Other tab retained',async()=>{let raw=null;const s=Work.open({getItem:()=>raw,setItem:(_,v)=>raw=v});raw='changed';await rejects(()=>s.save(state));check(raw==='changed');});
   test('Invalid backup',()=>rejects(()=>Work.parse(Work.encode({...state,tracks:[poly(bow)]}))));
   test('A4 map generation',async()=>{const data=await Sheet.sketch({title:'Demo',tracks:[t],points:[],area:'121.742 ha',perim:'4.413 km',method:'WGS84',date:'Test'});check(new TextDecoder().decode(data.slice(0,5))==='%PDF-');});
+  const readGPX=body=>IO.read('Test.GPX',bytes('<gpx xmlns="http://www.topografix.com/GPX/1/1">'+body+'</gpx>'));
+  const wp='<wpt lat="8.621" lon="77.152"><name>Water Authority</name></wpt>';
+  test('GPX named waypoint',async()=>{const data=await readGPX(wp);check(data.points[0].name==='Water Authority');near(data.points[0].p[0],8.621,1e-9);});
+  test('GPX mixed waypoint and track',async()=>{const data=await readGPX(wp+'<trk><trkseg><trkpt lat="8" lon="77"/><trkpt lat="8.1" lon="77"/></trkseg></trk>');check(data.tracks.length===1&&data.points.length===1);});
+  test('GPX empty segment',async()=>check((await readGPX(wp+'<trk><trkseg/></trk>')).points.length===1));
+  test('GPX single point segment',async()=>check((await readGPX('<trk><trkseg><trkpt lat="8" lon="77"/></trkseg></trk>')).points.length===1));
+  test('GPX route',async()=>check((await readGPX('<rte><rtept lat="8" lon="77"/><rtept lat="8.1" lon="77"/></rte>')).tracks.length===1));
+  test('GPX crossing stays line',async()=>{
+    const d=await readGPX('<trk><trkseg>'+[...bow,bow[0]].map(p=>'<trkpt lat="'+p[0]+'" lon="'+p[1]+'"/>').join('')+'</trkseg></trk>');
+    check(!d.tracks[0].closed && d.tracks[0].held);
+  });
+  // Minimal, synthetic Garmin records aimed at parser boundaries.
+  const ascii=s=>Array.from(new TextEncoder().encode(s+'\0'));
+  const int=n=>[n&255,n>>>8&255,n>>>16&255,n>>>24&255];
+  const zero=n=>Array(n).fill(0), xy=(lat,lon)=>[lat,lon].flatMap(v=>int(Math.round(v*2147483648/180)));
+  const rec=(kind,data)=>[...int(data.length),kind.charCodeAt(0),...data];
+  const database=(v,...records)=>new Uint8Array([...ascii('MsRcf'),...rec('D',[106+v,0]),...rec('A',[0,0]),...ascii(v===3?'BaseCamp':'MapSource'),...records.flat(),...rec('V',[1,0])]).buffer;
+  const way=(id,lat)=>rec('W',[...ascii(id),...int(0),0,...zero(22),...xy(lat,77)]);
+  const track=rec('T',[...ascii('Path'),...zero(5),...int(2),...xy(8,77),1,...zero(8),1,...int(1),0,1,...zero(8),...xy(8.1,77),...zero(4)]);
+  for(const v of [1,2,3]) test('Garmin v'+v+' track and waypoint',async()=>{
+    const d=await IO.read('T.gdb',database(v,way('Camp',8),track));
+    check(d.tracks.length===1 && d.points[0].name==='Camp');near(d.tracks[0].pts[1][0],8.1,1e-6);
+  });
+  test('Garmin isolated bad record',async()=>{
+    const d=await IO.read('T.gdb',database(3,rec('T',[1]),track));
+    check(d.tracks.length===1&&d.warnings.length===1);
+  });
+  test('Garmin no spurious points from truncated record',()=>rejects(()=>IO.read('T.gdb',database(2,rec('W',[1])))));
+  test('Garmin saved route and named references',async()=>{
+    const step=id=>[...ascii(id),...int(0),0,...zero(22),0,...zero(18),...int(0),1,...zero(10)];
+    const route=rec('R',[...ascii('R'),0,1,...int(2),...step('A'),...step('B')]);
+    const d=await IO.read('T.gdb',database(3,route,way('A',8),way('B',9)));
+    check(d.tracks.length===1&&d.tracks[0].pts.length===2);
+  });
   const lines=[];let failed=0;
   for(const {name,run} of tests)try{await run();lines.push('PASS  '+name);}catch(e){failed++;lines.push('FAIL  '+name+'  '+e.message);}
   const report=[(tests.length-failed)+'/'+tests.length+' passed',...lines].join('\n');

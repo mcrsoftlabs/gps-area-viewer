@@ -33,10 +33,17 @@
   function checked(p){ if(!Geo.coordOK(p)) throw Error('Missing or invalid GPS coordinates'); return p; }
   function segs(out,name,list,options){
     const groups=[], connectors=new Map();
+    let separated=false;
     for(const raw of list){
       const pts=raw.map(checked).filter((p,i,a)=>!i||p[0]!==a[i-1][0]||p[1]!==a[i-1][1]);
+      if(pts.length<2 && out.warnings){
+        separated=true;
+        if(pts.length) out.points.push({name:name+' (single point)',p:pts[0]});
+        out.warnings.push(pts.length?'Single point saved as waypoint':'Empty segment skipped');
+        continue;
+      }
       if(pts.length<2) throw Error(name+': a segment needs two distinct points');
-      const prev=groups[groups.length-1];
+      const prev=separated?null:groups[groups.length-1]; separated=false;
       if(options.merge && prev && !closedLine(prev) && !closedLine(pts)){
         const gap=Geo.dist(prev[prev.length-1],pts[0]);
         if(gap<=options.tol){
@@ -54,8 +61,12 @@
       groups.push(pts);
     }
     groups.forEach((pts,i)=>{
-      const closed=closedLine(pts);
-      out.tracks.push({name:groups.length>1?name+' ('+(i+1)+')':name,pts:closed?Geo.ring(pts):pts,links:connectors.get(pts)||[],holes:[],closed});
+      let closed=closedLine(pts),held=null;
+      if(closed && out.warnings){
+        const error=Geo.validatePolygon(pts);
+        if(error){closed=false;held='Line only: '+error;out.warnings.push(held);}
+      }
+      out.tracks.push({name:groups.length>1?name+' ('+(i+1)+')':name,pts:closed?Geo.ring(pts):pts,links:connectors.get(pts)||[],holes:[],closed,held});
     });
   }
   // Stop inflating at the actual byte limit, even if a ZIP header is wrong.
@@ -72,9 +83,9 @@
     });
   }
   function gpx(doc, merge) {
-    const out = { tracks: [], points: [] };
+    const out = { tracks: [], points: [], warnings:[] };
     const pt = e => [num(e.getAttribute('lat')), num(e.getAttribute('lon'))];
-    all(doc, 'wpt').forEach((w, i) => { const p = checked(pt(w)); if (ok(p)) out.points.push({ name: text(w, 'name') || `Point ${i + 1}`, p }); });
+    all(doc, 'wpt').forEach((w, i) => { const p = checked(pt(w)); out.points.push({ name: text(w, 'name') || `Point ${i + 1}`, p }); });
     all(doc, 'trk').forEach((t, i) => segs(out, text(t, 'name') || `Track ${i + 1}`, all(t, 'trkseg').map(s => all(s, 'trkpt').map(pt)), merge));
     all(doc, 'rte').forEach((t, i) => segs(out, text(t, 'name') || `Route ${i + 1}`, [all(t, 'rtept').map(pt)], merge));
     return out;
@@ -99,46 +110,91 @@
     return out;
   }
   /* Garmin MapSource / BaseCamp database: length-prefixed records after a signature. */
-  function gdb(buf, merge) {
-    if(typeof merge!=='object' || !merge) merge={merge:!!merge,tol:20,links:[],skipped:0};
-    const b = new Uint8Array(buf), v = new DataView(buf), out = { tracks: [], points: [] };
-    if (String.fromCharCode(...b.subarray(0, 5)) !== 'MsRcf') throw new Error('This is not a Garmin GDB file. Esri geodatabases also use .gdb and are not supported.');
-    let o = 6, ver = 0, limit=b.length;
-    const cstr = q => { let e = q; while (e < limit && b[e]) e++; if(e>=limit) throw Error("Truncated GDB string"); return [b.subarray(q, e), e + 1]; };
-    const str = a => new TextDecoder(ver >= 3 ? 'utf-8' : 'windows-1252').decode(a);
-    const deg = q => v.getInt32(q, true) * (180 / 2147483648);
-    while (o + 5 <= b.length) {
-      const len = v.getInt32(o, true), type = String.fromCharCode(b[o + 4]), q0 = o + 5, end = q0 + len;
-      if (len < 0 || end > b.length) throw Error('Truncated Garmin record');
-      limit=end;
-      try {
-        if (type === 'R') merge.routes=true;
-        else if (type === 'D') ver = b[q0] - 107 + 1; // 'k' = 1, 'l' = 2, 'm' = 3
-        else if (type === 'W') {
-          let [nm, q] = cstr(q0); const cls = v.getInt32(q, true); q = cstr(q + 4)[1] + 22;
-          if(q+8>end) throw Error();
-          const p = checked([deg(q), deg(q + 4)]);
-          if (cls < 8) out.points.push({ name: str(nm) || 'Point', p }); // 8 and up are hidden route shaping points
-        } else if (type === 'T') {
-          let [nm, q] = cstr(q0); q += 5; // display flag, colour
-          const n = v.getInt32(q, true), pts = []; q += 4;
-          if(n<0 || n>(end-q)/11) throw Error();
-          for (let i = 0; i < n; i++) {
-            if(q+11>end) throw Error();
-            pts.push([deg(q), deg(q + 4)]); q += 8;
-            if (b[q++] === 1) q += 8; // altitude
-            if (b[q++] === 1) q += 4; // time
-            if (b[q++] === 1) q += 8; // depth
-            if (ver >= 2 && b[q++] === 1) q += 8; // temperature
-          }
-          if(q>end) throw Error();
-          segs(out, str(nm) || 'Track', [pts], merge);
-        }
-      } catch (e) { throw Error('Damaged or unsupported Garmin record'); }
-      limit=b.length; o = end;
-      if (type === 'A') o = cstr(o)[1]; // "MapSource" label follows the application record
+  // Each record is bounded separately. Never search for a guessed next record
+  // inside a damaged payload, or connect points across a missing route leg.
+  function gdb(buf, options) {
+    if(!options || typeof options!=='object') options={merge:false,links:[],skipped:0};
+    const b=new Uint8Array(buf),view=new DataView(buf),out={tracks:[],points:[],warnings:[]};
+    if(b.length<11 || String.fromCharCode(...b.subarray(0,6))!=='MsRcf\0')
+      throw Error('Expected a Garmin MapSource or BaseCamp GDB file');
+    let pos=6,version=0,decoder;
+    const references=new Map(),routes=[];
+    function reader(start,end) {
+      let i=start;
+      function take(n){ if(n<0 || n>end-i) throw Error('incomplete record'); const old=i; i+=n; return old; }
+      const byte=()=>b[take(1)],int=()=>view.getInt32(take(4),true);
+      function count(size){const n=int();if(n<0 || n>Math.floor((end-i)/size)) throw Error('invalid count');return n;}
+      function text(){
+        const from=i;
+        while(i<end && b[i]) i++;
+        take(1);
+        return decoder.decode(b.subarray(from,i-1));
+      }
+      const point=()=>checked([int()*180/2147483648,int()*180/2147483648]);
+      function optional(n){const flag=byte();if(flag===1) take(n);else if(flag!==0) throw Error('unknown field flag');}
+      function bounds(){if(byte()===0) for(let j=0;j<2;j++){take(8);optional(8);}}
+      return {byte,int,count,text,point,optional,bounds,take,offset:()=>i};
     }
-    if(o!==b.length) throw Error('Truncated Garmin record header');
+    function waypoint(c){
+      const name=c.text(),kind=c.int(); c.text(); c.take(22);
+      const p=c.point();
+      const prior=references.get(name);
+      if(!references.has(name)) references.set(name,p);
+      else if(!prior || prior[0]!==p[0] || prior[1]!==p[1]) references.set(name,null);
+      if(kind>=0 && kind<8) out.points.push({name:name||'Point',p});
+    }
+    function track(c){
+      const name=c.text()||'Track'; c.take(5);
+      const n=c.count(12),pts=[];
+      for(let j=0;j<n;j++){
+        pts.push(c.point());
+        for(const bytes of [8,4,8,8]) c.optional(bytes);
+      }
+      segs(out,name,[pts],options);
+    }
+    function route(c){
+      const name=c.text()||'Route';c.byte();c.bounds();
+      const n=c.count(46),pts=[];
+      for(let j=0;j<n;j++){
+        const ref=c.text();c.int();c.text();c.take(22);
+        if(c.byte()) c.take(version===3?16:8);
+        c.take(18);
+        const links=c.count(9);
+        for(let k=0;k<links;k++){pts.push(c.point());c.optional(8);}
+        c.bounds();
+        if(!links){
+          const p=references.get(ref);
+          if(!p) throw Error('missing or ambiguous waypoint');
+          pts.push(p);
+        }
+        c.take([0,0,8,10][version]);
+      }
+      segs(out,'Route · '+name,[pts],options);
+    }
+    function readRecord(type,start,end,fn){
+      try {fn(reader(start,end));}
+      catch(e){out.warnings.push(type+' at byte '+start+' skipped ('+e.message+')');}
+    }
+    while(pos+5<=b.length){
+      const len=view.getInt32(pos,true),type=String.fromCharCode(b[pos+4]),start=pos+5,end=start+len;
+      if(type==='V'){pos=b.length;break;}
+      if(len<0 || end>b.length) break;
+      pos=end;
+      if(type==='D'){
+        version=b[start]-106;
+        if(!len || ![1,2,3].includes(version)) throw Error('Unsupported Garmin GDB version');
+        decoder=new TextDecoder(version===3?'utf-8':'windows-1252');
+      }else if(!version) throw Error('Missing Garmin version header');
+      else if(type==='A'){
+        const label=reader(pos,b.length);
+        label.text();pos=label.offset();
+      }else if(type==='W') readRecord('Waypoint',start,end,waypoint);
+      else if(type==='T') readRecord('Track',start,end,track);
+      else if(type==='R') routes.push([start,end]);
+    }
+    if(pos!==b.length) out.warnings.push('Truncated GDB at byte '+pos);
+    for(const [start,end] of routes) readRecord('Route',start,end,route);
+    if(!out.tracks.length && !out.points.length && out.warnings.length) throw Error(out.warnings[0]);
     return out;
   }
   async function read(name, buf, enabled=false,tol=20) {
@@ -175,7 +231,7 @@
     if (!r.tracks.length && !r.points.length) throw new Error('No tracks, boundaries or points were found in it.');
     Geo.assertValid(r.tracks);
     r.skipped=merge.skipped;
-    r.links=merge.links; r.routes=!!merge.routes;
+    r.links=merge.links;
     return r;
   }
   // Strip characters XML 1.0 cannot hold (control characters and the U+FFFE/U+FFFF noncharacters), then escape markup.
@@ -269,5 +325,5 @@ ${points.map(w => `<Placemark><name>${esc(w.name)}</name><Point><coordinates>${c
     const out = new Uint8Array(len); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; }
     return out;
   }
-  root.IO = { release:'web-15.1', MAX, read, gdb, toKML, toKMZ, toSHP, toPDF };
+  root.IO = { release:'web-15.2', MAX, read, gdb, toKML, toKMZ, toSHP, toPDF };
 })(typeof window !== 'undefined' ? window : globalThis);

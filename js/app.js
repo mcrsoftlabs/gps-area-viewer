@@ -1,9 +1,9 @@
 (function () {
   'use strict';
-  if(window.gavReady!=='web-15.1'){
+  if(window.gavReady!=='web-15.2'){
     const notice=document.createElement('p');
     notice.style.cssText='position:fixed;inset:0;z-index:5000;padding:8%;background:white;color:#12392e';
-    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v15.1.';
+    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v15.2.';
     document.body.append(notice);
     if('serviceWorker' in navigator && location.protocol!=='file:')
       navigator.serviceWorker.register(new URL('../sw.js',document.currentScript.src).href,{updateViaCache:'none'}).catch(console.warn);
@@ -335,10 +335,15 @@
       const r=await IO.read(f.name,await f.arrayBuffer(),S.set.merge,S.set.tol);
       if(r.skipped) notices.push(r.skipped+' gaps beyond tolerance kept separate');
       if(r.links.length) notices.push(r.links.length+' estimated links shown dashed blue');
-      if(r.routes) notices.push('Garmin routes skipped');
+      if(r.warnings?.length) notices.push(f.name+' · '+r.warnings.length+' import message(s): '+r.warnings.slice(0,2).join('; '));
       got.push([r,f.name.replace(/\.[^.]+$/,'')]);
     }catch(e){fail.push(f.name+': '+e.message);}
     fail.push(...notices);
+    if(fail.length) {
+      $('#importWarnings').hidden=false;
+      $('#importWarnings').open=true;
+      $('#importDetails').textContent=[...fail,$('#importDetails').textContent].filter(Boolean).join('\n').slice(0,4000);
+    }
     if (got.length) { snap(); got.forEach(g => add(...g)); render(); fit(got.flatMap(([r]) => r.tracks.map(t => t.pts).concat([r.points.map(w => w.p)]))); }
     const nt = got.reduce((a, [r]) => a + r.tracks.length, 0), np = got.reduce((a, [r]) => a + r.points.length, 0);
     const ok = `Imported ${[nt && plural(nt, 'track'), np && plural(np, 'point')].filter(Boolean).join(' and ')}`;
@@ -363,7 +368,7 @@
   });
   $('#all').onclick = () => { const on = !S.tracks.some(t => t.on); S.tracks = S.tracks.map(t => ({ ...t, on })); render(); };
   $('#rmsel').onclick = () => { const n = S.tracks.filter(t => t.on).length; snap(); S.tracks = S.tracks.filter(t => !t.on); render(); toast(`Removed ${plural(n, 'track')}`, true); };
-  $('#clear').onclick = () => { if(pen) penCancel(); snap(); Object.assign(S, { tracks: [], points: [], title: '' }); if (pin) { pin.remove(); pin = null; } dismissed = false; render(); saveNow(); toast(saveFailed?'Cleared in memory only':'Everything cleared', true); };
+  $('#clear').onclick = () => { $('#importDetails').textContent=''; $('#importWarnings').hidden=true; if(pen) penCancel(); snap(); Object.assign(S, { tracks: [], points: [], title: '' }); if (pin) { pin.remove(); pin = null; } dismissed = false; render(); saveNow(); toast(saveFailed?'Cleared in memory only':'Everything cleared', true); };
   $('#tol').onchange = e => { const v = Number(e.target.value.replace(',', '.')); if (v > 0 && v <= 5000) S.set.tol = v; else toast('Enter a gap tolerance between 0 and 5,000 metres.'); e.target.value = S.set.tol; save(); };
   $('#join').onclick = () => {
     const r = G.join(S.tracks, S.set.tol, S.set.validate);
@@ -716,5 +721,5 @@
   $('#about').onclick = () => { const d = $('#dlg'); if (!d.open) d.showModal(); };
   setTheme(); setLayer(S.set.layer); tab(TABS.includes(S.set.tab) ? S.set.tab : 'tracks'); if (!S.tracks.length && !S.points.length && small.matches) height(0);
   render();
-  window.gavStarted='web-15.1';
+  window.gavStarted='web-15.2';
 })();
