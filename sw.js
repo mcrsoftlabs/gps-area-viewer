@@ -1,10 +1,10 @@
 // The project format remains web-15. Only release assets change here.
-const VERSION = 'web-15.2';
+const VERSION = 'web-16';
 const SCOPE = self.registration.scope;
 const CACHE = 'gpsarea-' + VERSION + '-' + new URL(SCOPE).pathname;
 const pages = ['./','tests/index.html'];
-const sources = ['app.css','js/release.js','js/geo.js','js/io.js','js/work.js','js/sheet.js','js/app.js','tests/test.js'];
-const assets = ['manifest.webmanifest','vendor/leaflet/leaflet.js','vendor/leaflet/leaflet.css','vendor/geographiclib.js','vendor/jszip.js','vendor/archivo.woff2','icons/icon.svg','icons/icon-192.png','icons/icon-512.png'];
+const sources = ['app.css','js/worker.js','js/release.js','js/geo.js','js/io.js','js/work.js','js/sheet.js','js/app.js','tests/test.js'];
+const assets = ['vendor/sax.js','icons/icon-180.png','manifest.webmanifest','vendor/leaflet/leaflet.js','vendor/leaflet/leaflet.css','vendor/geographiclib.js','vendor/jszip.js','vendor/archivo.woff2','icons/icon.svg','icons/icon-192.png','icons/icon-512.png'];
 const path = name => new URL(name,SCOPE).href;
 const versioned = name => path(name)+'?v='+VERSION;
 const keys = new Set([...pages.map(path),...assets.map(path),...sources.map(versioned)]);
@@ -47,6 +47,7 @@ self.addEventListener('fetch',e=>{
   }
   // Older, still-open v15 pages can request the unversioned scripts.
   if(!u.search && sources.some(n=>path(n)===key)) key+='?v='+VERSION;
+  if(u.search==='?v='+VERSION && assets.some(n=>path(n)===key.split('?')[0])) key=key.split('?')[0];
   if(!keys.has(key)) return;
   e.respondWith(caches.open(CACHE).then(c=>c.match(key)).then(hit=>hit||fetch(e.request,{cache:'no-store'})));
 });

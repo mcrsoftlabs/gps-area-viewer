@@ -1,14 +1,14 @@
 (async()=>{
-  if(window.gavReady!=='web-15.2'){
+  if(window.gavReady!=='web-16'){
     const notice=document.createElement('p');
     notice.style.cssText='position:fixed;inset:0;z-index:5000;padding:8%;background:white;color:#12392e';
-    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v15.2.';
+    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v16.';
     document.body.append(notice);
     if('serviceWorker' in navigator && location.protocol!=='file:')
       navigator.serviceWorker.register(new URL('../sw.js',document.currentScript.src).href,{updateViaCache:'none'}).catch(console.warn);
     return;
   }
-  window.gavStarted='web-15.2';
+  window.gavStarted='web-16';
   const tests=[],test=(name,run)=>tests.push({name,run});
   const check=v=>{if(!v) throw Error('Assertion failed');};
   const near=(v,w,t=.01)=>check(Math.abs(v-w)<t);
@@ -96,6 +96,77 @@
     const d=await IO.read('T.gdb',database(3,route,way('A',8),way('B',9)));
     check(d.tracks.length===1&&d.tracks[0].pts.length===2);
   });
+  test('Undo and redo',()=>{
+    const h=Work.history();h.push(1);h.push(2);
+    check(h.step(3)===2&&h.step(2)===1&&h.step(1,true)===2&&h.step(2,true)===3);
+  });
+  test('Edit clears redo',()=>{
+    const h=Work.history();h.push(1);h.step(2);h.push(3);check(h.step(4,true)===undefined);
+  });
+  test('Bounded undo',()=>{
+    const h=Work.history(2);[1,2,3].forEach(i=>h.push(i));check(h.past.length===2&&h.past[0]===2);
+  });
+  test('Backup retains source filenames',()=>{
+    const src='Water Authority.gpx',data=Work.parse(Work.encode({tracks:[{...t,src}],points:[{p:r[0],src}]}));
+    check(data.tracks[0].src===src&&data.points[0].src===src);
+  });
+  test('Joint sources retained',()=>{
+    const a={...path([[8,77],[8,78]]),src:'A.gpx'},b={...path([[8,78],[8,79]],2),src:'B.gdb'};
+    check(Geo.join([a,b],1,true).tracks[0].src==='A.gpx · B.gdb');
+  });
+  test('Index across longitude wrap',()=>check(Geo.join([path([[0,179],[0,179.99999]]),path([[0,-179.99999],[0,-179]],2)],5,true).joined===1));
+  test('Index near pole',()=>check(Geo.join([path([[89,0],[89.99999,0]]),path([[89.99999,180],[89,180]],2)],5,true).joined===1));
+  test('Sparse track index',()=>{
+    const many=Array.from({length:1500},(_,i)=>path([[8,70+i*.005],[8.002,70+i*.005]],i));
+    check(Geo.join(many,2,true).held===many.length);
+  });
+  test('Oversized GPS input refused',()=>rejects(()=>IO.read('big.gpx',{byteLength:IO.MAX+1})));
+  test('Drawing recovery data',()=>{
+    const drawing={mode:'polygon',pts:r,log:[]};check(Work.parse({...state,drawing}).drawing.pts.length===4);
+  });
+  if(typeof indexedDB!=='undefined'){
+    const isolated=fn=>async()=>{
+      const name='gav-test-'+Date.now()+'-'+Math.random(),db=await Work.connect(name);
+      try{await fn(db,name);}finally{db.close();indexedDB.deleteDatabase(name);}
+    };
+    test('Draft survives reopen',isolated(async(db,name)=>{
+      await db.save(state);
+      const second=await Work.connect(name);
+      try{check(Work.parse(second.data).tracks.length===1);}finally{second.close();}
+    }));
+    test('Two named copies and delete',isolated(async db=>{
+      await db.change('A',undefined,state);await db.change('B',undefined,{tracks:[],points:[]});
+      const items=await db.list();check(items.length===2);
+      await db.change('B',items.find(x=>x.name==='B').id,null);
+      check((await db.list()).length===1&&(await db.load('A')).tracks.length===1);
+    }));
+    test('Stale project overwrite rejected',isolated(async db=>{
+      await db.change('A',undefined,state);await rejects(()=>db.change('A',undefined,state));
+    }));
+    test('Stale draft write rejected',isolated(async(db,name)=>{
+      const second=await Work.connect(name);
+      try{await db.save(state);await rejects(()=>second.save(state));}finally{second.close();}
+    }));
+  }
+  if(typeof Worker!=='undefined'&&location.protocol!=='file:'){
+    const runWorker=q=>new Promise((ok,no)=>{
+      const w=new Worker('../js/worker.js?v=web-16');
+      const timeout=setTimeout(()=>finish(Error('Worker timeout')),15000);
+      function finish(e,result){clearTimeout(timeout);w.terminate();if(e)no(e);else ok(result);}
+      w.onerror=e=>finish(Error(e.message));
+      w.onmessage=({data})=>{if(data.error)finish(Error(data.error));else if(data.result)finish(null,data.result);};
+      w.postMessage({...q,method:'geodesic',tol:5});
+    });
+    test('Worker GPX and measurement',async()=>{
+      const file=new File(['<gpx><rte><name>A &amp; B</name><rtept lat="8" lon="77"/><rtept lat="9" lon="77"/></rte></gpx>'],'demo.gpx');
+      const data=await runWorker({kind:'import',file});
+      check(data.tracks[0].name==='A & B'&&data.measured[0].value.len>100000);
+    });
+    test('Worker join',async()=>{
+      const data=await runWorker({kind:'join',tracks:[path(r.concat([r[0]]))]});
+      check(data.closed===1&&data.measured[0].value.area>0);
+    });
+  }
   const lines=[];let failed=0;
   for(const {name,run} of tests)try{await run();lines.push('PASS  '+name);}catch(e){failed++;lines.push('FAIL  '+name+'  '+e.message);}
   const report=[(tests.length-failed)+'/'+tests.length+' passed',...lines].join('\n');

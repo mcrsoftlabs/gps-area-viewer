@@ -1,8 +1,8 @@
-// web-15.2
+// web-16
 // Load one release in dependency order, including when opened directly from disk.
 (function(){
   'use strict';
-  const version='web-15.2';
+  const version='web-16';
   const root=new URL('../',document.currentScript.src);
   const tests=document.currentScript.dataset.page==='tests';
   const status=document.getElementById('boot');
@@ -42,6 +42,7 @@
     if(!window.JSZip || (!tests && !window.L)) throw Error('Missing vendor library');
     window.gavReady=version;
     await load(tests?'tests/test.js':'js/app.js');
+    if(!tests) await window.gavStartup;
     if(window.gavStarted!==version) throw Error('Startup failed');
     ready=true;
     status.hidden=true;

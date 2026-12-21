@@ -182,3 +182,29 @@ dialog h2{font-size:24px;font-stretch:88%}dialog p{margin:12px 0}
 #unsaved{position:fixed;z-index:2400;left:50%;top:8px;transform:translateX(-50%);width:min(480px,94vw);padding:10px;background:var(--bg);border:2px solid var(--warn);color:var(--warn);border-radius:10px;box-shadow:0 2px 14px #0003}
 #coverage{font-weight:600;line-height:1.5}
 #projectSave{margin-top:8px}
+
+/* web-16 */
+.shelf,h1{display:flex;align-items:center;gap:8px}
+.shelf{justify-content:space-between}
+h1 img{border-radius:7px}
+#manage{background:var(--soft);color:var(--ink);border:1px solid var(--line);border-radius:20px;padding:6px 12px;font-size:14px;font-weight:650;min-height:36px}
+#redo svg{transform:scaleX(-1)}
+.info{font-size:13px;color:var(--dim)}
+#mapName{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#saveState,#manage,#keep{flex:none}
+.nm .source{grid-row:3;overflow-wrap:anywhere;font-size:12px;margin-top:3px}
+#job,#projects{overflow-wrap:anywhere;max-height:90dvh;overflow-y:auto}
+#job progress{display:block;width:100%;accent-color:var(--key);margin:16px 0}
+#projects .shelf{margin:8px 0}
+#projectName{width:100%;flex:1}
+#savedList article{border-top:1px solid var(--line);padding:12px 0}
+#savedList .shelf{justify-content:start;flex-wrap:wrap}
+#shelfMessage{color:var(--warn);font-size:14px}
+@media(max-width:380px),(max-height:480px){
+ header .ico{width:35px;height:38px}
+ header .hbar{gap:1px}
+ header .btn,header .main{font-size:13px;padding-inline:7px;margin-left:0}
+ header h1{font-size:16px}
+ header h1 img{width:24px;height:24px}
+ #projects{padding:14px}
+}

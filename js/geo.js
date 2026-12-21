@@ -45,16 +45,6 @@
     const s = Math.sin((b[0] - a[0]) * RAD / 2), t = Math.sin((b[1] - a[1]) * RAD / 2);
     return 2 * R * Math.asin(Math.min(1, Math.sqrt(s * s + Math.cos(a[0] * RAD) * Math.cos(b[0] * RAD) * t * t)));
   }
-  /* Cheap pre-test for join(). True only when the true geodesic distance is certainly more than `tol` metres.
-     Latitude: a meridian degree is never shorter than 110574 m on WGS 84, and no path can beat that.
-     Longitude: the straight 3D chord is never longer than the geodesic, and it is at least
-     2 * a * cos(lat) * sin(dlon / 2), using the higher latitude of the two points. */
-  function quick(a, b, tol) {
-    if (Math.abs(a[0] - b[0]) * 110000 > tol) return true;
-    let dl = Math.abs(a[1] - b[1]) % 360;
-    if (dl > 180) dl = 360 - dl;
-    return 2 * A * Math.cos(Math.max(Math.abs(a[0]), Math.abs(b[0])) * RAD) * Math.sin(dl * RAD / 2) * 0.999 > tol;
-  }
   const same = (a, b) => a[0] === b[0] && a[1] === b[1];
   /* Ring without the repeated last point */
   function ring(pts) { let e = pts.length; while (e > 1 && same(pts[0], pts[e - 1])) e--; return pts.slice(0, e); }
@@ -220,11 +210,19 @@
     const areas=tracks.map(t=>measureTrack(t,true,method).area);
     const gross=areas.reduce((a,b)=>a+b,0);
     let overlap=0, excess=0;
-    const boxes=tracks.map(t=>bounds([t.pts]));
+    // Sweep sorted extents so distant parcels never enter the edge analysis.
+    const boxes=tracks.map((t,id)=>({...bounds([t.pts]),id})).sort((a,b)=>a.w-b.w);
+    const candidates=new Set();
+    for(let i=0;i<boxes.length;i++){
+      const a=boxes[i];
+      for(let j=i+1;j<boxes.length&&boxes[j].w<a.e;j++){
+        const b=boxes[j];
+        if(a.s<b.n&&a.n>b.s){candidates.add(a.id);candidates.add(b.id);}
+      }
+    }
     const cuts=new Set(), edges=[];
     tracks.forEach((t,id)=>{
-      const b=boxes[id];
-      if(!boxes.some((q,j)=>id!==j && b.w<q.e && b.e>q.w && b.s<q.n && b.n>q.s)) return;
+      if(!candidates.has(id))return;
       for(const raw of [t.pts,...(t.holes||[])]) {
         const r=ring(raw);
         r.forEach((p,i)=>{
@@ -288,28 +286,43 @@
      Two ends pair only if each is the other's one and only candidate within the
      tolerance. Anything else stays open and carries a `held` reason, which also
      stops the "close open paths" setting from inventing an area for it. */
+  // Spatial hash of unit-sphere chords. 6,300 km is below either WGS84
+  // curvature radius, so eligible ends are in the same or adjacent cells
+  // even across the date line or at the poles. Confirm by geodesic distance.
+  function* neighbors(ends,tol){
+    const cells=new Map(), scale=6300000/Math.max(.01,tol);
+    for(let i=0;i<ends.length;i++){
+      const [lat,lon]=ends[i].p, a=lat*RAD,b=lon*RAD,r=Math.cos(a)*scale;
+      const x=Math.floor(r*Math.cos(b)),y=Math.floor(r*Math.sin(b)),z=Math.floor(scale*Math.sin(a));
+      for(let u=x-1;u<=x+1;u++) for(let v=y-1;v<=y+1;v++) for(let w=z-1;w<=z+1;w++){
+        const group=cells.get(u+','+v+','+w);
+        if(group) for(const j of group) yield [j,i];
+      }
+      const key=x+','+y+','+z;
+      if(!cells.has(key)) cells.set(key,[]);
+      cells.get(key).push(i);
+    }
+  }
   function join(tracks, tol, validate) {
     tol = Number.isFinite(+tol) ? Math.max(0, +tol) : 0;
     const open = tracks.filter(t => t.on && !t.closed && t.pts.length > 1);
     const ends = [];
-    open.forEach((t, i) => ends.push({ i, e: 0, p: t.pts[0], c: [], near: Infinity }, { i, e: 1, p: t.pts[t.pts.length - 1], c: [], near: Infinity }));
+    open.forEach((t, i) => ends.push({ i, e: 0, p: t.pts[0], c: [], count: 0 }, { i, e: 1, p: t.pts[t.pts.length - 1], c: [], count: 0 }));
     const long = open.map(t => t.pts.length > 2 && measure(t.pts, false, 'geodesic').len > 2 * tol);
-    for (let a = 0; a < ends.length; a++) for (let b = a + 1; b < ends.length; b++) {
-      /* Pairs that are provably farther apart than tol skip the exact geodesic solve.
-         Their spherical distance still feeds the "nearest end is ... away" message,
-         but they can never become candidates or "too short" markers. */
-      const x = ends[a], y = ends[b], far = quick(x.p, y.p, tol), d = far ? hav(x.p, y.p) : dist(x.p, y.p);
-      if (x.i === y.i && !long[x.i] && d > 0.01) { if (!far && d <= tol) x.short = y.short = true; continue; }
-      x.near = Math.min(x.near, d); y.near = Math.min(y.near, d);
-      if (!far && d <= tol) { x.c.push(b); y.c.push(a); }
+    for(const [a,b] of neighbors(ends,tol)){
+      const x=ends[a], y=ends[b], d=dist(x.p,y.p);
+      if(d>tol) continue;
+      if(x.i===y.i && !long[x.i] && d>.01){x.short=y.short=true;continue;}
+      if(!x.count++) x.c[0]=b;
+      if(!y.count++) y.c[0]=a;
     }
-    const mate = ends.map((x, a) => !x.short && x.c.length === 1 && ends[x.c[0]].c.length === 1 && !ends[x.c[0]].short ? x.c[0] : -1);
+    const mate = ends.map((x, a) => !x.short && x.count === 1 && ends[x.c[0]].count === 1 && !ends[x.c[0]].short ? x.c[0] : -1);
     const why = a => {
       const x = ends[a];
       if (x.short) return 'Too short for this gap tolerance';
-      if (x.c.length > 1) return `Ambiguous: ${x.c.length} ends within ${tol} m`;
-      if (x.c.length === 1) return ends[x.c[0]].short ? 'Ambiguous: the nearest end belongs to a track too short for this gap tolerance' : 'Ambiguous: the nearest end has other matches';
-      return x.near < Infinity ? `Unmatched: nearest end is ${x.near < 1000 ? x.near.toFixed(1) + ' m' : (x.near / 1000).toFixed(1) + ' km'} away` : 'Unmatched: no other end to join';
+      if (x.count > 1) return `Ambiguous: ${x.count} ends within ${tol} m`;
+      if (x.count === 1) return ends[x.c[0]].short ? 'Ambiguous: the nearest end belongs to a track too short for this gap tolerance' : 'Ambiguous: the nearest end has other matches';
+      return 'Unmatched: no other end within '+tol+' m';
     };
     const seen = new Set(), out = new Map(), gone = new Set(), res = { closed: 0, joined: 0, held: 0, crossed: 0 };
     const walk = start => { // start: index of the end we enter from
@@ -326,9 +339,10 @@
       const pts = [];
       for (const { t, rev } of chain) for (const p of rev ? t.pts.slice().reverse() : t.pts) if (!pts.length || !same(pts[pts.length - 1], p)) pts.push(p);
       const f = chain[0].t, names = [...new Set(chain.map(c => c.t.name))];
-      return { ...f, links:chain.flatMap(c=>c.t.links||[]), name: names.length > 3 ? `${names[0]} + ${names.length - 1} more` : names.join(' + '), pts: closed ? ring(pts) : pts, holes: [], closed, held };
+      return { ...f, src:[...new Set(chain.map(c=>c.t.src).filter(Boolean))].join(" · "), links:chain.flatMap(c=>c.t.links||[]), name: names.length > 3 ? `${names[0]} + ${names.length - 1} more` : names.join(' + '), pts: closed ? ring(pts) : pts, holes: [], closed, held };
     };
-    const place = (chain, t) => { const first = tracks.find(q => chain.some(c => c.t === q)); chain.forEach(c => gone.add(c.t)); out.set(first, { ...t, id: first.id }); };
+    const order=new Map(tracks.map((t,i)=>[t,i]));
+    const place = (chain, t) => { const first = chain.reduce((q,c)=>order.get(c.t)<order.get(q)?c.t:q,chain[0].t); chain.forEach(c => gone.add(c.t)); out.set(first, { ...t, id: first.id }); };
     const hold = (chain, held) => { res.held += chain.length; for (const c of chain) out.set(c.t, { ...c.t, held }); };
     // paths with a free end first, then pure loops
     for (const pass of [0, 1]) for (let a = 0; a < ends.length; a++) {
@@ -385,5 +399,5 @@
     for (const pts of list) for (const p of pts) { any = true; if (p[0] < s) s = p[0]; if (p[0] > n) n = p[0]; if (p[1] < w) w = p[1]; if (p[1] > e) e = p[1]; }
     return any ? { s, w, n, e } : null;
   }
-  root.Geo = { release:'web-15.2', coverage, coordOK, validatePolygon, assertValid, METHODS, AREA, DIST, tm, utm43, inZone43, dist, ring, measure, measureTrack, selfIntersects, join, parseCoord, dmsParts, dms, bounds };
+  root.Geo = { release:'web-16', coverage, coordOK, validatePolygon, assertValid, METHODS, AREA, DIST, tm, utm43, inZone43, dist, ring, measure, measureTrack, selfIntersects, join, parseCoord, dmsParts, dms, bounds };
 })(typeof window !== 'undefined' ? window : globalThis);

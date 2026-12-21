@@ -28,7 +28,7 @@
     try { return new TextDecoder(m ? m[1] : 'utf-8').decode(b); } catch (e) { return new TextDecoder().decode(b); }
   }
   /* One source track holding several segments: one path if merging, else one each */
-  const MAX=32*1024*1024;
+  const MAX=64*1024*1024;
   const num=s=>typeof s==='string' && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(s.trim()) ? Number(s) : NaN;
   function checked(p){ if(!Geo.coordOK(p)) throw Error('Missing or invalid GPS coordinates'); return p; }
   function segs(out,name,list,options){
@@ -198,7 +198,7 @@
     return out;
   }
   async function read(name, buf, enabled=false,tol=20) {
-    if(!buf.byteLength || buf.byteLength>MAX) throw Error('Choose a non-empty file up to 32 MiB');
+    if(!buf.byteLength || buf.byteLength>MAX) throw Error('Choose a non-empty file up to 64 MiB');
     const merge={merge:enabled===true,tol:Number.isFinite(tol)?Math.max(0,Math.min(tol,5000)):0,links:[],skipped:0};
     const ext = name.split('.').pop().toLowerCase(), b = new Uint8Array(buf);
     if(!/^(gpx|kml|kmz|gdb|xml)$/.test(ext)) throw Error('Unsupported file extension');
@@ -214,7 +214,7 @@
       if (!f.length) throw new Error('There is no KML inside this archive.');
       r = { tracks: [], points: [] };
       if(f.length>128 || Object.keys(z.files).length>2048) throw Error('Too many files inside KMZ');
-      const budget={left:MAX};
+      const budget={left:32*1024*1024};
       for(const x of f){
         const d=xml(decode(await extract(x,budget)));
         if(d.documentElement.localName!=='kml') throw Error('Invalid embedded KML');
@@ -325,5 +325,5 @@ ${points.map(w => `<Placemark><name>${esc(w.name)}</name><Point><coordinates>${c
     const out = new Uint8Array(len); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; }
     return out;
   }
-  root.IO = { release:'web-15.2', MAX, read, gdb, toKML, toKMZ, toSHP, toPDF };
+  root.IO = { release:'web-16', MAX, read, gdb, toKML, toKMZ, toSHP, toPDF };
 })(typeof window !== 'undefined' ? window : globalThis);

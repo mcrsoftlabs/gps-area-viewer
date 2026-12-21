@@ -1,9 +1,9 @@
-(function () {
+window.gavStartup=(async function () {
   'use strict';
-  if(window.gavReady!=='web-15.2'){
+  if(window.gavReady!=='web-16'){
     const notice=document.createElement('p');
     notice.style.cssText='position:fixed;inset:0;z-index:5000;padding:8%;background:white;color:#12392e';
-    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v15.2.';
+    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v16.';
     document.body.append(notice);
     if('serviceWorker' in navigator && location.protocol!=='file:')
       navigator.serviceWorker.register(new URL('../sw.js',document.currentScript.src).href,{updateViaCache:'none'}).catch(console.warn);
@@ -16,8 +16,8 @@
   const local = location.protocol === 'file:';
   /* ---------- State ---------- */
   const S = { tracks: [], points: [], title: '', view: null, set: { method: 'geodesic', ua: 'ha', ud: 'km', tol: 20, validate: true, merge: false, close: false, names: true, layer: 'sat', tab: 'tracks' } };
-  const past = []; let seq = 1, openRow = null, saveFailed = false;
-  // pen: the drawing or vertex edit in progress (never saved). picked: ids of ticked points, in tick order (never saved).
+  const timeline=Work.history(),past=timeline.past; let seq = 1, openRow = null, saveFailed = false;
+  // pen: the drawing or vertex edit in progress (autosaved). picked: ids of ticked points, in tick order (never saved).
   let pen = null; const picked = new Set();
   /* Anything read back from localStorage is untrusted: rebuild it field by field. */
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -40,52 +40,94 @@
     const points = (Array.isArray(o.points) ? o.points : [])
       .filter(w => w && typeof w === 'object' && okPt(w.p))
       .map(w => ({ ...w, id: seq++, name: String(w.name || 'Point'), p: w.p }));
-    return { tracks, points, set, view: goodView(o.view) ? o.view : null, title: typeof o.title === 'string' ? o.title : '' };
+    return { tracks, points, set, project:typeof o.project==="string"?o.project:"", view: goodView(o.view) ? o.view : null, title: typeof o.title === 'string' ? o.title : '' };
   }
   let store,loadError='';
   $('#recover').onclick=()=>{
-    const stored=localStorage.getItem('gav-work');
+    const stored=database?.data?JSON.stringify(database.data):localStorage.getItem('gav-work');
     if(!stored) return;
     const a=el('a',{href:URL.createObjectURL(new Blob([stored],{type:'application/json'})),download:'GPS-previous-save.json'});
     document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
   };
-  try {store=Work.open(localStorage); if(store.data) Object.assign(S,sane(store.data));}
-  catch(e){
-    loadError='Cannot safely restore saved work. '+e.message;
-    try {$('#recover').hidden=!localStorage.getItem('gav-work');} catch {}
-  }
-  try { const v = JSON.parse(localStorage.getItem('gav-view') || 'null'); if (goodView(v)) S.view = v; } catch (e) { /* default view */ }
-  let timer; const save = () => { clearTimeout(timer); timer = setTimeout(saveNow, 300); };
-  /* The map position has its own small key, so panning never rewrites the whole project. */
-  let vt; const saveView = () => { clearTimeout(vt); vt = setTimeout(writeView, 300); };
-  function writeView() { try { if (S.view) localStorage.setItem('gav-view', JSON.stringify(S.view)); } catch (e) { /* not kept */ } }
-  function saveNow() {
-    writeView();
-    const banner=$('#unsaved');
-    try {
-      if(!store) throw Error(loadError);
-      store.save(S); saveFailed=false; banner.hidden=true;
-    } catch(e){
-      saveFailed=true; banner.hidden=false;
-      $('#saveReason').textContent=(store && e.name==='QuotaExceededError'?'Storage full':e.message)+'. Autosave paused. Previous save retained.';
+  let database,legacyRaw,restored,legacy=false;
+  try {
+    try{database=await Work.connect();}catch(e){console.warn('IndexedDB unavailable',e);}
+    if(database){
+      store=database;
+      restored=database.data?Work.parse(database.data):Work.parse(legacyRaw=localStorage.getItem('gav-work'));
+      legacy=!!restored&&!database.data;
+    }else{
+      store=Work.open(localStorage);restored=store.data;
     }
+    if(restored)Object.assign(S,sane(restored));
+  }catch(e){
+    store=null;
+    loadError='Cannot safely restore saved work. '+e.message;
+    try{$('#recover').hidden=!database?.data&&!localStorage.getItem('gav-work');}catch{}
+  }
+  try { const v = JSON.parse(localStorage.getItem('gav-view') || 'null'); if (goodView(v)) S.view = v; } catch {}
+  let timer,dirty=false,serial=0,pending=0;
+  const save=()=>{
+    if(!window.gavStarted&&store&&!legacy){
+      $('#saveState').textContent=!database?'Local fallback':restored?'Saved locally':'Local storage';
+      return;
+    }
+    dirty=true;serial++;
+    $('#saveState').textContent='Saving…';
+    clearTimeout(timer);timer=setTimeout(saveNow,220);
+  };
+  let vt; const saveView = () => { clearTimeout(vt); vt = setTimeout(writeView, 300); };
+  function writeView(){try{if(S.view)localStorage.setItem('gav-view',JSON.stringify(S.view));}catch{}}
+  function snapshot(){
+    const drawing=pen && (pen.mode==='edit'?pen.log.length:pen.pts.length)?
+      {mode:pen.mode,index:S.tracks.indexOf(pen.original),pts:pen.pts.slice(),log:pen.log.slice()}:null;
+    return {...S,set:{...S.set},version:'web-15',drawing};
+  }
+  async function saveNow(){
+    if(!dirty)return;
+    const ticket=serial;
+    clearTimeout(timer);dirty=false;pending++;
+    try{
+      if(!store)throw Error(loadError);
+      await store.save(snapshot());
+      if(legacy){
+        try{if(localStorage.getItem('gav-work')===legacyRaw)localStorage.removeItem('gav-work');}catch{}
+        legacy=false;
+      }
+      if(ticket!==serial)return;
+      saveFailed=false;$('#unsaved').hidden=true;
+      $('#saveState').textContent=database?'Saved locally':'Local fallback';
+    }catch(e){
+      saveFailed=true;$('#unsaved').hidden=false;
+      $('#saveState').textContent='Unsaved';
+      $('#saveReason').textContent=(e.name==='QuotaExceededError'?'Storage full':e.message)+'. Previous save retained. Download a backup.';
+    }finally{pending--;}
   }
   $('#backup').onclick=()=>{
     const file=new Blob([Work.encode(S)],{type:'application/json'});
-    const a=el('a',{href:URL.createObjectURL(file),download:'GPS-Area-Viewer.web15.json'});
+    const a=el('a',{href:URL.createObjectURL(file),download:'GPS-Area-Viewer.web16.json'});
     document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
   };
   $('#projectSave').onclick=$('#backup').onclick;
   addEventListener('beforeunload',e=>{
-    clearTimeout(timer); saveNow();
-    if((saveFailed && (S.tracks.length||S.points.length)) || (pen && (pen.log.length || (pen.mode!=='edit' && pen.pts.length)))){
-      e.preventDefault();e.returnValue=true;
-    }
+    if(dirty||pending||saveFailed){saveNow();e.preventDefault();e.returnValue=true;}
   });
-  addEventListener('pagehide', saveNow);
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveNow(); });
-  const snap = () => { past.push({ tracks: S.tracks, points: S.points, title: S.title }); if (past.length > 30) past.shift(); };
-  function undo() { const p = past.pop(); if (p) { Object.assign(S, p); render(); toast('Undone'); } }
+  const flush=()=>{writeView();saveNow();};
+  addEventListener('pagehide',flush);
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flush();});
+  const current=()=>({tracks:S.tracks,points:S.points,title:S.title,project:S.project});
+  function snap(){timeline.push(current());$('#redo').disabled=true;}
+  function undo(redo=false){
+    if(pen)return redo?penRedo():penUndo();
+    const p=timeline.step(current(),redo);
+    if(p){Object.assign(S,p);render();toast(redo?'Redone':'Undone');}
+  }
+  function buttons(){
+    $('#undo').disabled=pen?!(pen.mode==='edit'?pen.log.length:pen.pts.length):!past.length;
+    $('#redo').disabled=!(pen?pen.future:timeline.future).length;
+    $('#mapName').textContent=S.project||S.title||'Working map';
+    $('#mapName').title=$('#mapName').textContent;
+  }
   let tt; function toast(msg, canUndo) {
     const t = $('#toast'); t.firstElementChild.textContent = msg; t.lastElementChild.hidden = !canUndo; t.classList.add('on');
     const lv = $('#live'); if (lv) { lv.textContent = ''; setTimeout(() => { lv.textContent = msg; }, 60); }
@@ -115,6 +157,7 @@
       try {
         if(!lastStats || lastStats.method!==S.set.method || lastStats.b.length!==b.length || b.some((t,i)=>t!==lastStats.b[i]))
           lastStats={b,method:S.set.method,stats:G.coverage(b,S.set.method)};
+        if(lastStats.error)throw Error(lastStats.error);
         stats=lastStats.stats;
       } catch(e){error=e.message;}
     }
@@ -150,6 +193,7 @@
   } });
   map.addControl(new Tools()); L.control.zoom({ position: 'topright' }).addTo(map);
   let base; function setLayer(id) {
+    if(!own(LAYERS,id))id='sat';
     S.set.layer = id; const l = LAYERS[id]; if (base) base.remove();
     let good = 0, bad = 0; $('#tilemsg').hidden = true;
     base = L.tileLayer(l.url, { subdomains: l.sub || 'abc', maxNativeZoom: l.max, maxZoom: 21, attribution: l.html, crossOrigin: 'anonymous', className: l.dim ? 'dimtiles' : '' })
@@ -180,7 +224,7 @@
       // A track whose vertices are being edited is shown by the edit preview instead.
       if (!t.on || (pen && pen.id === t.id)) continue;
       // While drawing or editing, a tap on an existing shape only places or removes a point.
-      const pick = () => { if (pen) return; openRow = t.id; tab('tracks', true); renderTracks(); const r = $(`[data-id="${t.id}"]`); if (r) r.scrollIntoView({ block: 'nearest' }); };
+      const pick = () => { if (pen) return; trackLimit=Math.max(trackLimit,S.tracks.indexOf(t)+1);openRow = t.id; tab('tracks', true); renderTracks(); const r = $(`[data-id="${t.id}"]`); if (r) r.scrollIntoView({ block: 'nearest' }); };
       if (shut(t)) L.polygon([t.pts, ...t.holes], { stroke: false, fillColor: '#d6006a', fillOpacity: .2 }).on('click', pick).addTo(shapes);
       const lines = t.closed ? [t.pts, ...t.holes].map(r => r.concat([r[0]])) : [t.pts];
       L.polyline(lines, { color: t.closed ? '#fff' : '#26180a', weight: 7, opacity: .9 }).on('click', pick).addTo(shapes);
@@ -191,7 +235,7 @@
         for (const p of [t.pts[0], t.pts[t.pts.length - 1]]) L.circleMarker(p, { radius: 6, color: '#26180a', weight: 2.5, fillColor: '#ffd400', fillOpacity: 1, interactive: false }).addTo(shapes);
       }
     }
-    for (const w of S.points) L.circleMarker(w.p, { radius: 6, color: '#fff', weight: 2.5, fillColor: '#0c2b23', fillOpacity: 1 }).bindTooltip(el('span', { textContent: w.name }), { permanent: S.set.names, direction: 'right', offset: [8, 0], className: 'wp' }).addTo(marks);
+    for (const w of S.points) L.circleMarker(w.p, { radius: 6, color: '#fff', weight: 2.5, fillColor: '#0c2b23', fillOpacity: 1 }).bindTooltip(el('span', { textContent: w.name }), { permanent: S.set.names && S.points.length<=250, direction: 'right', offset: [8, 0], className: 'wp' }).addTo(marks);
   }
   /* The neatline: alternating bars and DMS labels that follow the map */
   function neat() {
@@ -238,6 +282,7 @@
   }
   function row(kind, o, right, sub, warn, extra) {
     const open = openRow === o.id, head = el('button', { className: 'nm', type: 'button' }, el('span', { textContent: o.name }), el('em', { textContent: right }), icon('chev'), sub ? el('small', { textContent: sub, className: warn ? 'w' : '' }) : null);
+    if(o.src)head.append(el('small',{className:'source',textContent:'Source · '+o.src}));
     head.setAttribute('aria-expanded', open); head.onclick = () => { openRow = open ? null : o.id; renderLists(); const b = $(`[data-id="${o.id}"] .nm`); if (b) b.focus({ preventScroll: true }); };
     const r = el('div', { className: 'it' + (o.on === false ? ' off' : '') }, el('div', {}, extra, head)); r.dataset.id = o.id;
     if (open) {
@@ -259,28 +304,34 @@
     }
     return r;
   }
+  let trackLimit=100,pointLimit=100;
+  function more(box,total,limit,load){
+    if(total>limit)box.append(el('button',{className:'btn',textContent:'Show more · '+limit+' of '+total,onclick:load}));
+  }
   function renderTracks() {
     const box = $('#tracks'); box.textContent = '';
     if (!S.tracks.length) box.append(el('p', { className: 'none', textContent: 'Imported tracks and boundaries appear here.' }));
-    for (const t of S.tracks) {
+    for (const t of S.tracks.slice(0,trackLimit)) {
       const c = el('input', { type: 'checkbox', name: 'include', checked: t.on }); c.setAttribute('aria-label', `Include ${t.name}`);
-      c.onchange = () => { S.tracks = S.tracks.map(x => x.id === t.id ? { ...x, on: c.checked } : x); render(); const n = $(`[data-id="${t.id}"] input`); if (n) n.focus({ preventScroll: true }); };
+      c.onchange = () => { snap(); S.tracks = S.tracks.map(x => x.id === t.id ? { ...x, on: c.checked } : x); render(); const n = $(`[data-id="${t.id}"] input`); if (n) n.focus({ preventScroll: true }); };
       const v = m(t), bad = wants(t) && issue(t);
       const sub = t.held || (bad ? 'Kept open: '+issue(t) : shut(t) ? `${virtual(t) ? 'Closed with a straight line' : 'Boundary'}, ${fd(v.len)} around${t.holes.length ? `, ${plural(t.holes.length, 'enclave')} removed` : ''}` : `Open path, ${t.pts.length.toLocaleString('en-IN')} points`);
       box.append(row('tracks', t, shut(t) ? fa(v.area) : fd(v.len), sub, t.held || bad, el('label', { className: 'tick' }, c)));
     }
+    more(box,S.tracks.length,trackLimit,()=>{trackLimit+=100;renderTracks();});
     $('#trackbar').hidden = !S.tracks.length; const any = S.tracks.some(t => t.on); $('#all').textContent = any ? 'Select none' : 'Select all'; $('#rmsel').disabled = !any;
     $('#join').disabled = !S.tracks.some(t => t.on && !t.closed);
   }
   function renderPoints() {
     const box = $('#points'); box.textContent = '';
     const ids = new Set(S.points.map(w => w.id)); for (const id of picked) if (!ids.has(id)) picked.delete(id); // forget points that are gone
-    for (const w of S.points) {
+    for (const w of S.points.slice(0,pointLimit)) {
       const c = el('input', { type: 'checkbox', name: 'pick', checked: picked.has(w.id) }); c.setAttribute('aria-label', `Select ${w.name}`);
       // Ticking only updates the button bar. Re-rendering the list here would steal focus from the checkbox.
       c.onchange = () => { if (c.checked) picked.add(w.id); else picked.delete(w.id); pointBar(); };
       box.append(row('points', w, '', `${G.dms(w.p[0], true)}, ${G.dms(w.p[1], false)}`, false, el('label', { className: 'tick' }, c)));
     }
+    more(box,S.points.length,pointLimit,()=>{pointLimit+=100;renderPoints();});
     pointBar();
   }
   function pointBar() {
@@ -306,45 +357,190 @@
   function renderLists() { renderTracks(); renderPoints(); }
   // The empty-state card stays hidden while drawing, because it would sit over the middle of the map.
   function showEmpty() { $('#empty').hidden = S.tracks.length + S.points.length > 0 || dismissed || !!pen; }
-  function render() { renderRead(); renderLists(); renderExport(); draw(); showEmpty(); $('#undo').disabled = !past.length; save(); }
+  function render() { renderRead(); renderLists(); renderExport(); draw(); showEmpty(); buttons(); save(); }
   let dismissed = false;
   // The x on the empty-state card. Not saved, so the card returns on the next visit. Guarded so an old index.html cannot break the script.
   const xe = $('#xempty');
   if (xe) xe.onclick = () => { dismissed = true; showEmpty(); $('#import').focus({ preventScroll: true }); };
-  /* ---------- Import ---------- */
-  function add(r, src) {
-    S.tracks = S.tracks.concat(r.tracks.map(t => ({ id: seq++, src, on: true, held: null, ...t, holes: t.holes || [] }))); S.points = S.points.concat(r.points.map(w => ({ id: seq++, ...w })));
-    if (!S.title) S.title = src;
+  const shelf=$('#projects'),report=msg=>{$('#shelfMessage').textContent=msg;};
+  let copies=[];
+  async function refreshProjects(){
+    copies=database?await database.list():[];
+    const list=$('#savedList');
+    list.replaceChildren();
+    if(!copies.length)list.append(el('p',{className:'hint',textContent:'No named copies yet.'}));
+    const action=(text,fn)=>el('button',{className:'btn',textContent:text,onclick:()=>protect(fn)});
+    for(const entry of copies.sort((a,b)=>b.time-a.time)){
+      const {name,time,tracks,points,id}=entry;
+      list.append(el('article',{},el('strong',{textContent:name}),
+        el('small',{textContent:new Date(time).toLocaleString()+' · '+plural(tracks,'track')+' · '+plural(points,'point')}),
+        el('div',{className:'shelf'},
+          action('Open',async()=>{
+            const data=await database.load(name);
+            if(!data)throw Error('Copy no longer exists');
+            switchProject(sane(Work.parse(data)),name);
+          }),
+          action('Replace',()=>keep(name)),
+          action('Delete',async()=>{
+            if(!confirm('Delete the saved copy “'+name+'”?'))return;
+            await database.change(name,id,null);
+            await refreshProjects();report('Deleted saved copy.');
+          }))));
+    }
   }
-  async function load(files) {
-    if (!files.length) return; toast('Reading\u2026');
-    if(pen) return toast('Finish or cancel editing before importing.');
+  async function protect(fn){
+    if(shelf.getAttribute('aria-busy')==='true')return;
+    shelf.setAttribute('aria-busy','true');
+    try{await fn();}catch(e){report(e.message);}
+    finally{shelf.removeAttribute('aria-busy');}
+  }
+  function switchProject(data,name){
+    if((S.tracks.length||S.points.length)&&!confirm('Replace the working map and its undo history? Save a copy first if you need it later.'))return;
+    Object.assign(S,data,{project:name});
+    if(pin){pin.remove();pin=null;}
+    past.length=timeline.future.length=0;
+    openRow=null;picked.clear();dismissed=false;
+    $('#importDetails').textContent='';$('#importWarnings').hidden=true;
+    for(const k of ['merge','close','names'])$('#'+k).checked=S.set[k];
+    for(const k of ['ua','ud','tol'])$('#'+k).value=S.set[k];
+    for(const i of $$('#methods input'))i.checked=i.value===S.set.method;
+    setLayer(S.set.layer);tab(TABS.includes(S.set.tab)?S.set.tab:'tracks',true);
+    if(goodView(S.view))map.setView(S.view.slice(0,2),S.view[2],{animate:false});
+    else if(S.tracks.length||S.points.length)fit();
+    shelf.close();render();saveNow();toast(name?'Opened '+name:'New working map');
+  }
+  async function keep(name){
+    const found=copies.find(x=>x.name===name);
+    if(found&&!confirm('Replace saved copy “'+name+'” with the working map?'))return;
+    await database.change(name,found?.id,{...snapshot(),project:name});
+    S.project=name;buttons();save();await refreshProjects();report('Saved “'+name+'”.');
+  }
+  $('#manage').onclick=()=>{
+    if(pen)return toast('Finish or cancel drawing first.');
+    $('#savedList').replaceChildren();copies=[];
+    $('#projectName').value=(S.project||S.title||'').slice(0,100);
+    $('#keep').disabled=!database;
+    report(database?'':'IndexedDB unavailable. Download a backup instead.');
+    shelf.showModal();protect(refreshProjects);
+  };
+  $('#keep').onclick=()=>protect(()=>keep($('#projectName').value.trim()));
+  $('#closeProjects').onclick=()=>shelf.close();
+  $('#portable').onclick=$('#backup').onclick;
+  $('#newProject').onclick=()=>switchProject({tracks:[],points:[],title:''},'');
+  const job=$('#job'),bar=job.querySelector('progress');
+  let task=null;
+  const aborted=()=>new DOMException('Cancelled','AbortError');
+  function begin(label){
+    task=new AbortController();
+    $('#operation').textContent=label;$('#jobName').textContent='';
+    bar.value=0;job.showModal();
+    return task.signal;
+  }
+  function finish(){job.close();task=null;}
+  $('#abort').onclick=()=>task?.abort();
+  job.oncancel=e=>{e.preventDefault();task?.abort();};
+  async function execute(q,signal,progress){
+    if(signal.aborted)throw aborted();
+    q={...q,method:S.set.method,close:S.set.close,tol:S.set.tol,merge:S.set.merge};
+    let worker;
+    if(!local&&window.Worker){
+      try{worker=new Worker(new URL('js/worker.js?v=web-16',document.baseURI));}catch{}
+    }
+    if(!worker){
+      $('#operation').textContent='Local processing · cancel between steps';
+      await new Promise(ok=>setTimeout(ok,40));
+      if(signal.aborted)throw aborted();
+      if(q.kind==='coverage')return {stats:G.coverage(q.tracks,q.method)};
+      const result=q.kind==='join'?G.join(q.tracks,q.tol,true):q.kind==='backup'?Work.parse(await q.file.text()):
+        await IO.read(q.file.name,await q.file.arrayBuffer(),q.merge,q.tol);
+      if(signal.aborted)throw aborted();
+      return result;
+    }
+    let stop;
+    try{
+      return await new Promise((ok,no)=>{
+        stop=()=>no(aborted());
+        signal.addEventListener('abort',stop,{once:true});
+        worker.onerror=e=>no(Error(e.message||'Worker could not start. Reload the app.'));
+        worker.onmessageerror=()=>no(Error('Cannot read worker result'));
+        worker.onmessage=({data})=>{
+          if(data.error)no(Error(data.error));
+          else if(data.result)ok(data.result);
+          else progress(data.progress);
+        };
+        worker.postMessage(q);
+      });
+    }finally{worker.terminate();signal.removeEventListener('abort',stop);}
+  }
+  function prepared(t,info){
+    if(info){
+      cache.set(t,{[info.key]:info.value});
+      if(info.error!==undefined)issues.set(t,info.error);
+    }
+    return t;
+  }
+  async function load(files){
+    if(!files.length||task||shelf.open||$('#dlg').open)return;
+    if(pen)return toast('Finish or cancel editing before importing.');
+    const signal=begin('Importing GPS data');
+    try{await batch(files,signal);}
+    catch(e){toast(signal.aborted?'Import cancelled. Map unchanged.':e.message);}
+    finally{finish();}
+  }
+
+  async function analyze(tracks,signal){
+    const b=tracks.filter(t=>t.on&&shut(t));
+    if(b.length<2||local||!window.Worker)return;
+    $('#operation').textContent='Measuring overlap';
+    bar.removeAttribute('value');
+    const result=await execute({kind:'coverage',tracks:b},signal,()=>{});
+    if(signal.aborted)throw aborted();
+    lastStats={b,method:S.set.method,...result};
+  }
+  function add(r, src, next) {
+    r.tracks.forEach((t,i)=>next.tracks.push(prepared({id:seq++,src,on:true,held:null,...t,holes:t.holes||[]},r.measured?.[i])));
+    r.points.forEach(w=>next.points.push({id:seq++,src,...w}));
+    if (!next.title) next.title = src.replace(/\.[^.]+$/,'');
+  }
+  async function batch(files,signal) {
+    if(files.reduce((n,f)=>n+f.size,0)>256*1024*1024)throw Error('Choose up to 256 MiB at a time.');
     const got = [], fail = [], notices=[];
     if(files.some(f=>/\.json$/i.test(f.name))){
       try {
         if(files.length!==1 || files[0].size>256*1024*1024) throw Error('Open one project backup up to 256 MiB');
-        const o=Work.parse(await files[0].text());
-        if(o.version!=='web-15') throw Error('Choose a Web v15 project backup');
+        $('#jobName').textContent=files[0].name;
+        const o=await execute({kind:'backup',file:files[0]},signal,v=>bar.value=v);
+        if(signal.aborted)throw aborted();
+        if(o.version!=='web-15') throw Error('Choose a compatible GPS Area Viewer backup');
         if(!confirm('Replace current tracks and points with this backup? You can undo this.')) return;
         const data=sane(o);snap();S.tracks=data.tracks;S.points=data.points;S.title=data.title;render();fit();toast('Project data restored',true);
-      } catch(e){toast(e.message);}
+       } catch(e){if(signal.aborted)throw e;toast(e.message);}
       return;
     }
-    for(const f of files) try{
-      if(f.size>IO.MAX) throw Error('File exceeds 32 MiB');
-      const r=await IO.read(f.name,await f.arrayBuffer(),S.set.merge,S.set.tol);
+    for(const [index,f] of files.entries()) try{
+      $('#jobName').textContent=(index+1)+' / '+files.length+' · '+f.name;
+      bar.value=index/files.length;
+      if(f.size>IO.MAX) throw Error('File exceeds 64 MiB');
+      const r=await execute({kind:'import',file:f},signal,v=>bar.value=Math.max(bar.value,(index+v)/files.length));
+      if(signal.aborted)throw aborted();
       if(r.skipped) notices.push(r.skipped+' gaps beyond tolerance kept separate');
       if(r.links.length) notices.push(r.links.length+' estimated links shown dashed blue');
       if(r.warnings?.length) notices.push(f.name+' · '+r.warnings.length+' import message(s): '+r.warnings.slice(0,2).join('; '));
-      got.push([r,f.name.replace(/\.[^.]+$/,'')]);
-    }catch(e){fail.push(f.name+': '+e.message);}
+      got.push([r,f.name]);
+    }catch(e){if(signal.aborted)throw e;fail.push(f.name+': '+e.message);}
+    bar.value=1;
     fail.push(...notices);
     if(fail.length) {
       $('#importWarnings').hidden=false;
       $('#importWarnings').open=true;
       $('#importDetails').textContent=[...fail,$('#importDetails').textContent].filter(Boolean).join('\n').slice(0,4000);
     }
-    if (got.length) { snap(); got.forEach(g => add(...g)); render(); fit(got.flatMap(([r]) => r.tracks.map(t => t.pts).concat([r.points.map(w => w.p)]))); }
+    if (got.length) {
+      const next={tracks:S.tracks.slice(),points:S.points.slice(),title:S.title};
+      got.forEach(([r,name])=>add(r,name,next));
+      await analyze(next.tracks,signal);
+      if(signal.aborted)throw aborted();
+      snap();Object.assign(S,next);render(); fit(got.flatMap(([r]) => r.tracks.map(t => t.pts).concat([r.points.map(w => w.p)]))); }
     const nt = got.reduce((a, [r]) => a + r.tracks.length, 0), np = got.reduce((a, [r]) => a + r.points.length, 0);
     const ok = `Imported ${[nt && plural(nt, 'track'), np && plural(np, 'point')].filter(Boolean).join(' and ')}`;
     toast(fail.length ? (got.length ? ok + '. ' : '') + fail.join(' ') : ok, got.length > 0);
@@ -357,21 +553,36 @@
   addEventListener('dragover', e => { if (files(e)) e.preventDefault(); });
   addEventListener('drop', e => { if (files(e)) { e.preventDefault(); depth = 0; $('#drop').hidden = true; load([...e.dataTransfer.files]); } });
   /* ---------- Tools ---------- */
-  $('#undo').onclick = undo;
+  $('#undo').onclick=()=>undo();$('#redo').onclick=()=>undo(true);
   addEventListener('keydown', e => {
+    if(document.querySelector('dialog[open]'))return;
     // While drawing: Escape cancels, Enter (with nothing focused) finishes, and Ctrl+Z removes the last point instead of undoing the project.
     if (pen && !/INPUT|SELECT/.test(e.target.tagName) && !$('#dlg').open) {
       if (e.key === 'Escape') { e.preventDefault(); penCancel(); return; }
       if (e.key === 'Enter' && e.target === document.body) { e.preventDefault(); penFinish(); return; }
     }
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key || '').toLowerCase() === 'z' && !/INPUT|SELECT/.test(e.target.tagName)) { e.preventDefault(); if (pen) penUndo(); else undo(); }
+    const key=e.key?.toLowerCase();
+    if((e.ctrlKey||e.metaKey)&&['y','z'].includes(key)&&!/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)){
+      e.preventDefault();undo(key==='y'||e.shiftKey);
+    }
   });
-  $('#all').onclick = () => { const on = !S.tracks.some(t => t.on); S.tracks = S.tracks.map(t => ({ ...t, on })); render(); };
+  $('#all').onclick = () => { snap(); const on = !S.tracks.some(t => t.on); S.tracks = S.tracks.map(t => ({ ...t, on })); render(); };
   $('#rmsel').onclick = () => { const n = S.tracks.filter(t => t.on).length; snap(); S.tracks = S.tracks.filter(t => !t.on); render(); toast(`Removed ${plural(n, 'track')}`, true); };
-  $('#clear').onclick = () => { $('#importDetails').textContent=''; $('#importWarnings').hidden=true; if(pen) penCancel(); snap(); Object.assign(S, { tracks: [], points: [], title: '' }); if (pin) { pin.remove(); pin = null; } dismissed = false; render(); saveNow(); toast(saveFailed?'Cleared in memory only':'Everything cleared', true); };
+  $('#clear').onclick = () => { $('#importDetails').textContent=''; $('#importWarnings').hidden=true; if(pen) penCancel(); snap(); Object.assign(S, { tracks: [], points: [], title: '',project:'' }); if (pin) { pin.remove(); pin = null; } dismissed = false; render(); saveNow(); toast('Working map cleared', true); };
   $('#tol').onchange = e => { const v = Number(e.target.value.replace(',', '.')); if (v > 0 && v <= 5000) S.set.tol = v; else toast('Enter a gap tolerance between 0 and 5,000 metres.'); e.target.value = S.set.tol; save(); };
-  $('#join').onclick = () => {
-    const r = G.join(S.tracks, S.set.tol, S.set.validate);
+  $('#join').onclick = async () => {
+    if(pen||task)return toast('Finish the current operation first.');
+    const signal=begin('Joining selected tracks');
+    let r;
+    try{
+      bar.removeAttribute('value');
+      r=await execute({kind:'join',tracks:S.tracks},signal,v=>bar.value=v);
+      if(signal.aborted)throw aborted();
+      r.tracks.forEach((t,i)=>prepared(t,r.measured?.[i]));
+      await analyze(r.tracks,signal);
+      if(signal.aborted)throw aborted();
+    }catch(e){return toast(signal.aborted?'Join cancelled. Map unchanged.':e.message);}
+    finally{finish();}
     if (!r.open) return toast('Select at least one open path with two or more points to join.');
     snap(); S.tracks = r.tracks; render(); body.scrollTop = 0;
     const say = [r.closed && `Closed ${plural(r.closed, 'boundary', 'boundaries')}`, r.joined && `Joined ${plural(r.joined, 'longer open path')}`, r.held && `${plural(r.held, 'path')} left open`].filter(Boolean).join('. ');
@@ -407,13 +618,13 @@
   $('#here').onclick = () => here(fill);
   /* ---------- Selecting and joining points ---------- */
   // Ticked points, in the order they were ticked ("Select all" gives list order).
-  const chosen = () => [...picked].map(id => S.points.find(w => w.id === id)).filter(Boolean);
+  const chosen=()=>{const byId=new Map(S.points.map(w=>[w.id,w]));return [...picked].map(id=>byId.get(id)).filter(Boolean);};
   function joinPoints(closed) {
     const list = chosen(), need = closed ? 3 : 2;
     if (list.length < need) return toast(`Tick at least ${need} points to make ${closed ? 'a boundary' : 'a track'}.`);
     const problem=closed && G.validatePolygon(list.map(w=>w.p));
     if(problem) return toast(problem);
-    snap(); S.tracks = S.tracks.concat([{ id: seq++, name: closed ? 'Boundary from points' : 'Track from points', src: '', on: true, held: null, closed, holes: [], pts: closed ? G.ring(list.map(w=>w.p.slice())) : list.map(w=>w.p.slice()) }]);
+    snap(); S.tracks = S.tracks.concat([{ id: seq++, name: closed ? 'Boundary from points' : 'Track from points', src:[...new Set(list.map(w=>w.src).filter(Boolean))].join(' · '), on: true, held: null, closed, holes: [], pts: closed ? G.ring(list.map(w=>w.p.slice())) : list.map(w=>w.p.slice()) }]);
     picked.clear(); tab('tracks', true); render(); toast(`Made ${closed ? 'a boundary' : 'a track'} from ${plural(list.length, 'point')}, joined in the order you ticked them`, true);
   }
   $('#pall').onclick = () => { if (picked.size && picked.size === S.points.length) picked.clear(); else S.points.forEach(w => picked.add(w.id)); renderPoints(); };
@@ -431,7 +642,7 @@
   //              mids (hollow midpoint markers, see "Insert vertices" below), quiet (time until which a click cannot insert) }
   const BLUE = '#007cc2', sketch = L.featureGroup().addTo(map), rubber = L.polyline([], { color: BLUE, weight: 2.5, dashArray: '4 6', interactive: false });
   const coarse = matchMedia('(pointer:coarse)').matches, GAP = coarse ? 18 : 10; // minimum screen distance between two edit dots
-  const nextNum = base => Math.max(0, ...S.tracks.map(t => +((new RegExp('^' + base + ' (\\d+)$').exec(t.name) || [])[1]) || 0)) + 1;
+  const nextNum = base => S.tracks.reduce((n,t)=>Math.max(n,+((new RegExp('^' + base + ' (\\d+)$').exec(t.name) || [])[1]) || 0),0) + 1;
   const dotStyle = on => ({ radius: on ? 11 : 8, color: BLUE, weight: 2.5, fillColor: on ? BLUE : '#fff', fillOpacity: 1, interactive: false });
   const ring = () => pen.closed && pen.pts.length > 2 ? pen.pts.concat([pen.pts[0]]) : pen.pts;
   let gesture = null, lastTap = { i: -1, t: 0 };
@@ -470,6 +681,7 @@
   function penRender() {
     sketch.clearLayers(); rubber.setLatLngs([]);
     if (!pen) return;
+    buttons();save();
     if (pen.mode === 'edit') return editRender();
     const { pts, mode } = pen, poly = mode === 'polygon', path = poly && pts.length > 2 ? pts.concat([pts[0]]) : pts;
     if (poly && pts.length > 2) L.polygon(pts, { stroke: false, fillColor: BLUE, fillOpacity: .18, interactive: false }).addTo(sketch);
@@ -483,7 +695,7 @@
       if (pen.mode === 'edit' || mode === 'edit') return toast('Finish or cancel the current edit first.');
       pen.mode = mode; return penRender(); // switching between track and polygon keeps the points
     }
-    pen = { mode, pts: [], id: null, closed: false, log: [], sel: -1, show: [], dots: new Map(), line: null, edge: null, fill: null, up: isUp() };
+    pen = { mode, pts: [], id: null, closed: false, future:[], log: [], sel: -1, show: [], dots: new Map(), line: null, edge: null, fill: null, up: isUp() };
     lastTap = { i: -1, t: 0 };
     if (mode === 'edit') { pen.original=t; pen.id = t.id; pen.pts = t.pts.map(p => p.slice()); pen.closed = t.closed; }
     map.doubleClickZoom.disable(); $('#map').classList.add('drawing'); $('#drawbar').hidden = false; showEmpty(); draw();
@@ -492,7 +704,7 @@
     penRender();
   }
   function penStop() {
-    if (!pen) return; gestureEnd(false); const up = pen.up; pen = null;
+    if (!pen) return; gestureEnd(false); const up = pen.up; pen = null;buttons();save();
     sketch.clearLayers(); rubber.setLatLngs([]); map.doubleClickZoom.enable(); $('#map').classList.remove('drawing'); $('#drawbar').hidden = true;
     ['#dtrack', '#dpoly'].forEach(s => $(s).setAttribute('aria-pressed', 'false'));
     showEmpty(); draw();
@@ -504,17 +716,30 @@
     if (gesture) return gestureEnd(true); // a vertex is mid-drag: undo just puts it back
     if (pen.mode === 'edit') {
       const r = pen.log.pop(); if (!r) return;
+      pen.future.push({...r,next:pen.pts[r.i]});
       if (r.k === 'mv') pen.pts[r.i] = r.p;
       else if (r.k === 'ins') pen.pts.splice(r.i, 1);
       else pen.pts.splice(r.i, 0, r.p); // 'del'
       pen.sel = -1;
-    } else pen.pts.pop();
+    } else if(pen.pts.length) pen.future.push(pen.pts.pop());
+    penRender();
+  }
+  function penRedo(){
+    if(!pen||gesture||!pen.future.length)return;
+    const r=pen.future.pop();
+    if(pen.mode!=='edit')pen.pts.push(r);
+    else{
+      if(r.k==='mv')pen.pts[r.i]=r.next;
+      else if(r.k==='ins')pen.pts.splice(r.i,0,r.p);
+      else pen.pts.splice(r.i,1);
+      pen.log.push({k:r.k,i:r.i,p:r.p});pen.sel=-1;
+    }
     penRender();
   }
   function penRemove(i) {
     const min = pen.closed ? 3 : 2;
     if (pen.pts.length <= min) return toast(`${pen.closed ? 'A boundary' : 'A track'} needs at least ${min} points.`);
-    pen.log.push({ k: 'del', i, p: pen.pts.splice(i, 1)[0] }); pen.sel = -1; pen.quiet = Date.now() + 450; penRender();
+    pen.future.length=0;pen.log.push({ k: 'del', i, p: pen.pts.splice(i, 1)[0] }); pen.sel = -1; pen.quiet = Date.now() + 450; penRender();
   }
   function penFinish() {
     if (!pen) return; gestureEnd(true); const { mode, pts } = pen, poly = mode === 'polygon';
@@ -536,7 +761,7 @@
     snap(); S.tracks = S.tracks.concat([{ id: seq++, name, src: '', on: true, held: null, closed: poly, holes: [], pts:poly?G.ring(pts):pts }]);
     penStop(); tab('tracks', true); render(); toast(`Added ${name}`, true);
   }
-  map.on('click', e => { if (!pen) return; if (pen.mode === 'edit') return editClick(e); const p = e.latlng.wrap(); pen.pts.push([p.lat, p.lng]); penRender(); });
+  map.on('click', e => { if (!pen) return; if (pen.mode === 'edit') return editClick(e); const p = e.latlng.wrap(); pen.future.length=0;pen.pts.push([p.lat, p.lng]); penRender(); });
   // Rubber band from the last point to the pointer (mouse only; touch has no hover).
   map.on('mousemove', e => { if (pen && pen.mode !== 'edit' && pen.pts.length) rubber.setLatLngs([pen.pts[pen.pts.length - 1], e.latlng]); });
   map.on('mouseout', () => rubber.setLatLngs([]));
@@ -592,7 +817,7 @@
   });
   mapEl.addEventListener('pointerup', e => {
     const g = gesture; if (!g || e.pointerId !== g.id) return;
-    if (g.active) { cancelAnimationFrame(g.raf); g.next = at(e); applyMove(); gestureEnd(false); pen.log.push({ k: 'mv', i: g.i, p: g.from }); pen.sel = g.i; penRender(); return; }
+    if (g.active) { cancelAnimationFrame(g.raf); g.next = at(e); applyMove(); gestureEnd(false); pen.future.length=0;pen.log.push({ k: 'mv', i: g.i, p: g.from }); pen.sel = g.i; penRender(); return; }
     gestureEnd(false); if (!g.moved && g.i >= 0) tap(g.i);
   });
   mapEl.addEventListener('pointercancel', e => { if (gesture && e.pointerId === gesture.id) gestureEnd(true); });
@@ -636,7 +861,7 @@
   }
   // i is the index the new vertex will have. Selecting it makes it draggable straight away.
   function penInsert(i, p) {
-    pen.pts.splice(i, 0, p.slice()); pen.log.push({ k: 'ins', i, p: p.slice() });
+    pen.pts.splice(i, 0, p.slice()); pen.future.length=0;pen.log.push({ k: 'ins', i, p: p.slice() });
     pen.sel = i; pen.quiet = Date.now() + 450; lastTap = { i: -1, t: 0 }; penRender();
   }
   function editClick(e) {
@@ -667,7 +892,7 @@
     return parts.join(', ');
   }
   /* ---------- Export ---------- */
-  $('#title').oninput = e => { S.title = e.target.value; save(); };
+  $('#title').oninput = e => { S.title = e.target.value; buttons();save(); };
   async function output(id, share, hint = '') {
     const t = totals(), tr = t.on, name = title(), file = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').slice(0, 100);
     if(pen) throw Error('Finish or cancel drawing before exporting');
@@ -721,5 +946,10 @@
   $('#about').onclick = () => { const d = $('#dlg'); if (!d.open) d.showModal(); };
   setTheme(); setLayer(S.set.layer); tab(TABS.includes(S.set.tab) ? S.set.tab : 'tracks'); if (!S.tracks.length && !S.points.length && small.matches) height(0);
   render();
-  window.gavStarted='web-15.2';
+  const d=restored?.drawing;
+  if(d&&Array.isArray(d.pts)&&d.pts.every(G.coordOK)&&['edit','polygon','track'].includes(d.mode)&&
+     (d.mode!=='edit'||(S.tracks[d.index]&&Array.isArray(d.log)&&d.pts.length>=2))){
+    penStart(d.mode,S.tracks[d.index]);pen.pts=d.pts;pen.log=d.log||[];penRender();toast('Recovered unfinished drawing');
+  }else if(restored&&(S.tracks.length||S.points.length))toast('Recovered working map');
+  window.gavStarted='web-16';
 })();
