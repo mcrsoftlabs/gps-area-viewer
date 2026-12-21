@@ -31,6 +31,7 @@
   /* d: {title, tracks:[{name,pts,holes,closed,virtual,value}], points, names, area, perim, openLen, method, date}
      names: false hides waypoint names; anything else shows them. */
   async function sketch(d) {
+    G.assertValid(d.tracks);
     await loadFonts();
     const B = G.bounds(d.tracks.map(t => t.pts).concat([d.points.map(w => w.p)])), lon0 = (B.w + B.e) / 2, pr = p => G.tm(p[0], p[1], lon0, 1);
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
@@ -87,7 +88,7 @@
       g.font = `700 ${size}px ${FONT}`; const w = g.measureText(b).width, fs = w > avail ? Math.max(3.2, size * avail / w) : size;
       g.font = `700 ${fs}px ${FONT}`; g.fillText(fitText(g, b, avail), 18, yy); yy += 5.4;
     };
-    if (rows.length) { pair('Area', d.area, 7); pair('Perimeter', d.perim, 4.6); }
+    if (rows.length) { pair(d.multi?'Net area':'Area', d.area, 7); pair(d.multi?'Sum of perimeters':'Perimeter', d.perim, 4.6); }
     if (d.openLen) pair('Open path length', d.openLen, 4.6);
     yy = y; g.font = `500 3px ${FONT}`;
     if (table) {
@@ -109,6 +110,7 @@
     g.beginPath(); line(g, [[nx, ny + 2], [nx + 4.2, ny + 17], [nx, ny + 13.4]], true); g.fill(); g.beginPath(); line(g, [[nx, ny + 2], [nx - 4.2, ny + 17], [nx, ny + 13.4]], true); g.stroke();
     g.font = `750 5px ${FONT}`; g.textAlign = 'center'; g.fillText('N', nx, ny);
     g.textAlign = 'left'; g.font = `400 2.6px ${FONT}`; g.fillStyle = '#476459';
+    if(d.multi) g.fillText('Individual sum '+d.gross+'   ·   Overlap '+d.overlap,18,ph-18,pw-36);
     g.fillText(`${d.method}. WGS 84. ${d.date}.`, 18, ph - 14);
     g.fillText('Made with GPS Area Viewer. Preliminary sketch from GPS data, not a certified boundary survey.', 18, ph - 10);
     // Read the size first: releasing the canvas below sets it to 0
@@ -122,6 +124,7 @@
   /* layer: {url, sub, max, credit}. Returns {blob, tiles, partial}.
      tiles: false if no background tile loaded. partial: true if some, but not all, tiles failed. */
   async function image(d, layer) {
+    G.assertValid(d.tracks);
     await loadFonts();
     const W = 1600, H = 1200, bar = 110, B = G.bounds(d.tracks.map(t => t.pts).concat([d.points.map(w => w.p)]));
     const mx = (p, z) => { const s = 256 * 2 ** z, q = Math.sin(p[0] * Math.PI / 180); return [(p[1] + 180) / 360 * s, (0.5 - Math.log((1 + q) / (1 - q)) / (4 * Math.PI)) * s]; };
@@ -150,7 +153,7 @@
     for (const p of wp) { g.beginPath(); g.arc(p[0], p[1], 8, 0, 7); g.fillStyle = INK; g.fill(); g.lineWidth = 3.5; g.strokeStyle = '#fff'; g.stroke(); }
     if (d.names !== false) labels(g, wp.map((p, i) => [p[0], p[1], d.points[i].name]), 24, [8, bar + 8, W - 8, H - 34], '#fff');
     g.fillStyle = INK; g.fillRect(0, 0, W, bar); g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.textAlign = 'right'; g.font = `600 30px ${FONT}`;
-    const v = d.tracks.some(t => t.closed || t.virtual) ? `${d.area}   ${d.perim}` : d.openLen || '', vw = g.measureText(v).width; g.fillText(v, W - 36, bar / 2);
+    const v = d.tracks.some(t => t.closed || t.virtual) ? (d.multi ? 'Net '+d.area+'   Edge sum '+d.perim : `${d.area}   ${d.perim}`) : d.openLen || '', vw = g.measureText(v).width; g.fillText(v, W - 36, bar / 2);
     g.textAlign = 'left'; g.font = `700 42px ${FONT}`; g.fillText(fitText(g, d.title, W - vw - 120), 36, bar / 2);
     if (good) { g.font = `500 17px ${FONT}`; const w = g.measureText(layer.credit).width; g.fillStyle = 'rgba(255,255,255,.88)'; g.fillRect(W - w - 20, H - 28, w + 20, 28); g.fillStyle = INK; g.fillText(layer.credit, W - w - 10, H - 13); }
     let out;

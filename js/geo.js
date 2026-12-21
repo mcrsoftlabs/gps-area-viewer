@@ -60,13 +60,13 @@
   function ring(pts) { let e = pts.length; while (e > 1 && same(pts[0], pts[e - 1])) e--; return pts.slice(0, e); }
 
 
-  function geodesic(pts, closed) {
+  function geodesic(pts, closed, signed=false) {
     const p = GL.Geodesic.WGS84.Polygon(!closed);
     for (const q of pts) p.AddPoint(q[0], q[1]);
     const r = p.Compute(false, true);
-    return { area: closed ? Math.abs(r.area) : 0, len: r.perimeter };
+    return { area: closed ? (signed?r.area:Math.abs(r.area)) : 0, len: r.perimeter };
   }
-  function sphere(pts, closed) {
+  function sphere(pts, closed, signed=false) {
     let a = 0, len = 0;
     for (let i = closed ? 0 : 1; i < pts.length; i++) {
       const p = pts[i ? i - 1 : pts.length - 1], q = pts[i];
@@ -74,9 +74,9 @@
       const t = Math.tan(p[0] * RAD / 2) , u = Math.tan(q[0] * RAD / 2);
       a += 2 * Math.atan2(Math.tan((q[1] - p[1]) * RAD / 2) * (t + u), 1 + t * u);
     }
-    return { area: closed ? Math.abs(a) * R * R : 0, len };
+    return { area: closed ? (signed?-a:Math.abs(a)) * R * R : 0, len };
   }
-  function planar(pts, closed) {
+  function planar(pts, closed, signed=false) {
     const m = pts.map(utm43), o = m[0] || [0, 0];
     let a = 0, len = 0;
     for (let i = closed ? 0 : 1; i < m.length; i++) {
@@ -84,7 +84,7 @@
       len += Math.hypot(q[0] - p[0], q[1] - p[1]);
       a += (p[0] - o[0]) * (q[1] - o[1]) - (q[0] - o[0]) * (p[1] - o[1]);
     }
-    return { area: closed ? Math.abs(a) / 2 : 0, len };
+    return { area: closed ? (signed?a:Math.abs(a)) / 2 : 0, len };
   }
   function measure(pts, closed, method) {
     if (!Object.prototype.hasOwnProperty.call(METHODS, method)) method = 'geodesic';
@@ -98,8 +98,9 @@
   }
   /* Enclaves are subtracted from area and their edges added to the perimeter. */
   function measureTrack(t, closed, method) {
+    if(closed) assertValid([{...t,closed:true}]);
     let pts = closed ? ring(t.pts) : t.pts;
-    if (closed && pts.length < 3) { closed = false; pts = t.pts; } // degenerate ring: measure it as a line
+
     const m = measure(pts, closed, method);
     if (closed) {
       for (const h of t.holes || []) {
@@ -137,6 +138,151 @@
     return false;
   }
 
+
+  // Local WGS84 topology. Work with differences to retain small parcel precision.
+  const coordOK = p => Array.isArray(p) && p.length === 2 &&
+    p.every(Number.isFinite) && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180;
+  const cross = (a,b,p) => (b[1]-a[1])*(p[0]-a[0]) - (b[0]-a[0])*(p[1]-a[1]);
+  const orient = (a,b,p) => {
+    const d = cross(a,b,p);
+    return Math.abs(d) <= 1e-13 * (Math.abs(b[1]-a[1])+Math.abs(b[0]-a[0])) ? 0 : Math.sign(d);
+  };
+  function inside(p,r) {
+    let yes=false;
+    for(let i=0,j=r.length-1;i<r.length;j=i++) {
+      const a=r[i],b=r[j];
+      if ((a[0]>p[0]) !== (b[0]>p[0]) &&
+          p[1] < a[1]+(p[0]-a[0])*(b[1]-a[1])/(b[0]-a[0])) yes=!yes;
+    }
+    return yes;
+  }
+  function ringsMeet(rings) {
+    const edges=[];
+    rings.forEach((r,k)=>r.forEach((a,i)=>{
+      const b=r[(i+1)%r.length];
+      edges.push({a,b,i,k,l:Math.min(a[1],b[1]),h:Math.max(a[1],b[1]),s:Math.min(a[0],b[0]),n:Math.max(a[0],b[0])});
+    }));
+    edges.sort((a,b)=>a.l-b.l);
+    for(let i=0;i<edges.length;i++){
+      const e=edges[i];
+      for(let j=i+1;j<edges.length && edges[j].l<=e.h;j++){
+        const f=edges[j];
+        if(f.s>e.n || e.s>f.n) continue;
+        const gap=Math.abs(e.i-f.i);
+        if(e.k===f.k && (gap===1 || gap===rings[e.k].length-1)) continue;
+        if(orient(e.a,e.b,f.a)*orient(e.a,e.b,f.b)<=0 &&
+           orient(f.a,f.b,e.a)*orient(f.a,f.b,e.b)<=0) return true;
+      }
+    }
+    return false;
+  }
+  function validatePolygon(pts,holes=[]) {
+    if(!Array.isArray(holes)) return 'Invalid hole list';
+    const rings=[];
+    for(const raw of [pts,...holes]) {
+      if(!Array.isArray(raw) || !raw.every(coordOK)) return 'Invalid coordinates';
+      const r=ring(raw), n=r.length;
+      if(n<3) return 'At least three distinct points required';
+      const seen=new Set();
+      let twice=0;
+      for(let i=0;i<n;i++){
+        const a=r[(i+n-1)%n],b=r[i],c=r[(i+1)%n];
+        const key=b.join(',');
+        if(seen.has(key)) return 'Duplicate vertex';
+        seen.add(key);
+        if(Math.abs(a[1]-b[1])>180) return 'Split boundaries at the date line';
+        if(!orient(a,b,c) && (a[0]-b[0])*(c[0]-b[0])+(a[1]-b[1])*(c[1]-b[1])>0)
+          return 'Overlapping or collinear edges';
+        twice+=cross(r[0],b,c);
+      }
+      if(Math.abs(twice)<1e-16) return 'Zero area or crossing edges';
+      rings.push(r);
+    }
+    if(ringsMeet(rings)) return 'Edges cross or touch';
+    for(let i=1;i<rings.length;i++) {
+      if(!inside(rings[i][0],rings[0])) return 'Hole outside boundary';
+      for(let j=1;j<i;j++) if(inside(rings[i][0],rings[j])||inside(rings[j][0],rings[i]))
+        return 'Nested or overlapping holes';
+    }
+    return '';
+  }
+  function assertValid(tracks) {
+    for(const t of tracks) if(t.closed || t.virtual) {
+      const error=validatePolygon(t.pts,t.holes);
+      if(error) throw Error(t.name + ': ' + error);
+    }
+  }
+
+  // Divide at vertices and crossings. Within a slab the vertical order is
+  // fixed. Even/odd membership handles holes regardless of winding.
+  function coverage(tracks,method) {
+    assertValid(tracks);
+    const areas=tracks.map(t=>measureTrack(t,true,method).area);
+    const gross=areas.reduce((a,b)=>a+b,0);
+    let overlap=0, excess=0;
+    const boxes=tracks.map(t=>bounds([t.pts]));
+    const cuts=new Set(), edges=[];
+    tracks.forEach((t,id)=>{
+      const b=boxes[id];
+      if(!boxes.some((q,j)=>id!==j && b.w<q.e && b.e>q.w && b.s<q.n && b.n>q.s)) return;
+      for(const raw of [t.pts,...(t.holes||[])]) {
+        const r=ring(raw);
+        r.forEach((p,i)=>{
+          const q=r[(i+1)%r.length]; cuts.add(p[1]);
+          if(p[1]===q[1]) return;
+          const [a,b]=p[1]<q[1]?[p,q]:[q,p];
+          edges.push({id,l:a[1],h:b[1],y:x=>a[0]+(b[0]-a[0])*((x-a[1])/(b[1]-a[1]))});
+        });
+      }
+    });
+    edges.sort((a,b)=>a.l-b.l);
+    let budget=5000000;
+    for(let i=0;i<edges.length;i++){
+      const a=edges[i];
+      for(let j=i+1;j<edges.length && edges[j].l<a.h;j++){
+        if(--budget<0) throw Error('Select fewer boundaries to analyse overlap');
+        const b=edges[j]; if(a.id===b.id) continue;
+        const l=b.l,h=Math.min(a.h,b.h), u=a.y(l)-b.y(l),v=a.y(h)-b.y(h);
+        if(u*v<0) cuts.add(l+(h-l)*u/(u-v));
+      }
+    }
+    const xs=[...cuts].sort((a,b)=>a-b);
+    // Remove artificial vertices introduced by slab cuts along the same edge.
+    // For geodesic edges a straight line in longitude/latitude has curvature.
+    const metric=method==='utm43'?planar:method==='sphere'||method==='hybrid'?sphere:geodesic;
+    function correction(e,start,end,side,count) {
+      const last=e[side];
+      if(!last || last.x!==start[1] || last.count!==count){
+        e[side]={start,x:end[1],count};
+        return 0;
+      }
+      last.x=end[1];
+      return metric([last.start,end,start],true,true).area;
+    }
+    let active=[], next=0;
+    for(let i=1;i<xs.length;i++){
+      const l=xs[i-1],h=xs[i],x=(l+h)/2;
+      active=active.filter(e=>e.h>l);
+      while(next<edges.length && edges[next].l<=l) active.push(edges[next++]);
+      if((budget-=active.length)<0) throw Error('Select fewer boundaries to analyse overlap');
+      active.sort((a,b)=>a.y(x)-b.y(x));
+      const members=new Set();
+      for(let j=0;j<active.length;j++){
+        const a=active[j],b=active[j+1];
+        if(!members.delete(a.id)) members.add(a.id);
+        if(members.size<2 || !b || b.y(x)-a.y(x)<1e-13) continue;
+        const cell=[[a.y(l),l],[a.y(h),h],[b.y(h),h],[b.y(l),l]];
+        const count=members.size-1;
+        const area=metric(cell,true,true).area;
+        overlap+=area+correction(a,cell[0],cell[1],'floor',1)-correction(b,cell[3],cell[2],'roof',1);
+        excess+=count*(area+correction(a,cell[0],cell[1],'lower',count)-correction(b,cell[3],cell[2],'upper',count));
+      }
+      if(members.size) throw Error('Cannot resolve boundary intersections');
+    }
+    const net=Math.max(areas.reduce((m,a)=>Math.max(m,a),0),gross-excess);
+    if(!Number.isFinite(net)) throw Error('Change calculation method');
+    return {gross,overlap:Math.min(net,overlap),net,excess:gross-net};
+  }
 
   /* Join open tracks end to end.
      Two ends pair only if each is the other's one and only candidate within the
@@ -180,7 +326,7 @@
       const pts = [];
       for (const { t, rev } of chain) for (const p of rev ? t.pts.slice().reverse() : t.pts) if (!pts.length || !same(pts[pts.length - 1], p)) pts.push(p);
       const f = chain[0].t, names = [...new Set(chain.map(c => c.t.name))];
-      return { ...f, name: names.length > 3 ? `${names[0]} + ${names.length - 1} more` : names.join(' + '), pts: closed ? ring(pts) : pts, holes: [], closed, held };
+      return { ...f, links:chain.flatMap(c=>c.t.links||[]), name: names.length > 3 ? `${names[0]} + ${names.length - 1} more` : names.join(' + '), pts: closed ? ring(pts) : pts, holes: [], closed, held };
     };
     const place = (chain, t) => { const first = tracks.find(q => chain.some(c => c.t === q)); chain.forEach(c => gone.add(c.t)); out.set(first, { ...t, id: first.id }); };
     const hold = (chain, held) => { res.held += chain.length; for (const c of chain) out.set(c.t, { ...c.t, held }); };
@@ -191,7 +337,7 @@
       if (w.loop) {
         const t = build(w.chain, true, null);
         if (t.pts.length < 3) hold(w.chain, 'Too few points to enclose an area');
-        else if (validate && selfIntersects(t.pts)) { res.crossed++; hold(w.chain, 'Left open: the closed boundary would cross itself'); }
+        else if (validatePolygon(t.pts)) { res.crossed++; hold(w.chain, 'Left open: ' + validatePolygon(t.pts)); }
         else { place(w.chain, t); res.closed++; }
       } else {
         const r = [why(a), why(w.exit)], held = r.find(s => /^Amb|^Too/.test(s)) || r[0];
@@ -239,5 +385,5 @@
     for (const pts of list) for (const p of pts) { any = true; if (p[0] < s) s = p[0]; if (p[0] > n) n = p[0]; if (p[1] < w) w = p[1]; if (p[1] > e) e = p[1]; }
     return any ? { s, w, n, e } : null;
   }
-  root.Geo = { METHODS, AREA, DIST, tm, utm43, inZone43, dist, ring, measure, measureTrack, selfIntersects, join, parseCoord, dmsParts, dms, bounds };
+  root.Geo = { coverage, coordOK, validatePolygon, assertValid, METHODS, AREA, DIST, tm, utm43, inZone43, dist, ring, measure, measureTrack, selfIntersects, join, parseCoord, dmsParts, dms, bounds };
 })(typeof window !== 'undefined' ? window : globalThis);

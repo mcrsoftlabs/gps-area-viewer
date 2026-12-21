@@ -2,12 +2,13 @@
 (function (root) {
   'use strict';
   const Geo = root.Geo, Zip = () => root.JSZip;
-  const ok = p => Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180;
+  
   const closedLine = p => p.length > 3 && p[0][0] === p[p.length - 1][0] && p[0][1] === p[p.length - 1][1];
   const all = (el, tag) => [...el.getElementsByTagNameNS('*', tag)];
   const child = (el, tag) => [...el.children].find(c => c.localName === tag);
   const text = (el, tag) => { const c = child(el, tag); return c ? c.textContent.trim() : ''; };
   function xml(str) {
+    if(/<!DOCTYPE|<!ENTITY/i.test(str)) throw Error('XML declarations with DTDs are unsupported');
     // Drop the byte-order mark and control characters, which XML 1.0 forbids and some devices write.
     str = str.replace(/^\uFEFF/, '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim();
     const parse = s => { const d = new DOMParser().parseFromString(s, 'application/xml'); return d.getElementsByTagName('parsererror').length ? null : d; };
@@ -27,72 +28,126 @@
     try { return new TextDecoder(m ? m[1] : 'utf-8').decode(b); } catch (e) { return new TextDecoder().decode(b); }
   }
   /* One source track holding several segments: one path if merging, else one each */
-  function segs(out, name, list, merge) {
-    list = list.map(s => s.filter(ok)).filter(s => s.length > 1);
-    if (merge && list.length > 1) list = [[].concat(...list)];
-    list.forEach((pts, i) => out.tracks.push({ name: list.length > 1 ? `${name} (${i + 1})` : name, pts, holes: [], closed: closedLine(pts) }));
+  const MAX=32*1024*1024;
+  const num=s=>typeof s==='string' && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(s.trim()) ? Number(s) : NaN;
+  function checked(p){ if(!Geo.coordOK(p)) throw Error('Missing or invalid GPS coordinates'); return p; }
+  function segs(out,name,list,options){
+    const groups=[], connectors=new Map();
+    for(const raw of list){
+      const pts=raw.map(checked).filter((p,i,a)=>!i||p[0]!==a[i-1][0]||p[1]!==a[i-1][1]);
+      if(pts.length<2) throw Error(name+': a segment needs two distinct points');
+      const prev=groups[groups.length-1];
+      if(options.merge && prev && !closedLine(prev) && !closedLine(pts)){
+        const gap=Geo.dist(prev[prev.length-1],pts[0]);
+        if(gap<=options.tol){
+          if(gap>0) {
+            const link=[prev[prev.length-1],pts[0]];
+            options.links.push(link);
+            if(!connectors.has(prev)) connectors.set(prev,[]);
+            connectors.get(prev).push(link);
+          }
+          for(let i=gap===0?1:0;i<pts.length;i++) prev.push(pts[i]);
+          continue;
+        }
+        options.skipped++;
+      }
+      groups.push(pts);
+    }
+    groups.forEach((pts,i)=>{
+      const closed=closedLine(pts);
+      out.tracks.push({name:groups.length>1?name+' ('+(i+1)+')':name,pts:closed?Geo.ring(pts):pts,links:connectors.get(pts)||[],holes:[],closed});
+    });
+  }
+  // Stop inflating at the actual byte limit, even if a ZIP header is wrong.
+  function extract(entry,budget){
+    return new Promise((resolve,reject)=>{
+      const chunks=[], stream=entry.internalStream('uint8array');
+      stream.on('data',chunk=>{
+        budget.left-=chunk.length;
+        if(budget.left<0){stream.pause();reject(Error('KMZ expands beyond 32 MiB'));return;}
+        chunks.push(chunk);
+      }).on('error',reject).on('end',async()=>{
+        try{resolve(await new Blob(chunks).arrayBuffer());}catch(e){reject(e);}
+      }).resume();
+    });
   }
   function gpx(doc, merge) {
     const out = { tracks: [], points: [] };
-    const pt = e => [parseFloat(e.getAttribute('lat')), parseFloat(e.getAttribute('lon'))];
-    all(doc, 'wpt').forEach((w, i) => { const p = pt(w); if (ok(p)) out.points.push({ name: text(w, 'name') || `Point ${i + 1}`, p }); });
+    const pt = e => [num(e.getAttribute('lat')), num(e.getAttribute('lon'))];
+    all(doc, 'wpt').forEach((w, i) => { const p = checked(pt(w)); if (ok(p)) out.points.push({ name: text(w, 'name') || `Point ${i + 1}`, p }); });
     all(doc, 'trk').forEach((t, i) => segs(out, text(t, 'name') || `Track ${i + 1}`, all(t, 'trkseg').map(s => all(s, 'trkpt').map(pt)), merge));
     all(doc, 'rte').forEach((t, i) => segs(out, text(t, 'name') || `Route ${i + 1}`, [all(t, 'rtept').map(pt)], merge));
     return out;
   }
   function kml(doc, merge) {
     const out = { tracks: [], points: [] };
-    const coords = el => { const c = all(el, 'coordinates')[0]; return c ? c.textContent.trim().replace(/\s*,\s*/g, ',').split(/\s+/).map(s => { const v = s.split(','); return [parseFloat(v[1]), parseFloat(v[0])]; }).filter(ok) : []; };
+    const coords = el => { const c = all(el, 'coordinates')[0]; return c ? c.textContent.trim().replace(/\s*,\s*/g, ',').split(/\s+/).map(s => { const v = s.split(','); if(v.length<2 || v.length>3) throw Error('Malformed coordinate tuple'); return [num(v[1]), num(v[0])]; }).map(checked) : []; };
     all(doc, 'Placemark').forEach((pm, i) => {
       const name = text(pm, 'name') || `Placemark ${i + 1}`, polys = all(pm, 'Polygon');
       polys.forEach((g, j) => {
+        if(all(g,'outerBoundaryIs').length!==1 || all(all(g,'outerBoundaryIs')[0],'LinearRing').length!==1 || all(g,'innerBoundaryIs').some(h=>all(h,'LinearRing').length!==1)) throw Error(name+': invalid ring structure');
         const o = all(g, 'outerBoundaryIs')[0], pts = o ? Geo.ring(coords(o)) : [];
-        if (pts.length > 2) out.tracks.push({ name: polys.length > 1 ? `${name} (${j + 1})` : name, pts, closed: true, holes: all(g, 'innerBoundaryIs').flatMap(h => all(h, 'LinearRing')).map(h => Geo.ring(coords(h))).filter(h => h.length > 2) });
+        if(pts.length<3) throw Error(name+': invalid boundary');
+        out.tracks.push({ name: polys.length > 1 ? `${name} (${j + 1})` : name, pts, closed: true, holes: all(g, 'innerBoundaryIs').flatMap(h => all(h, 'LinearRing')).map(h => Geo.ring(coords(h))) });
       });
-      all(pm, 'LinearRing').filter(r => !/BoundaryIs$/.test(r.parentNode.localName)).forEach(r => { const pts = Geo.ring(coords(r)); if (pts.length > 2) out.tracks.push({ name, pts, holes: [], closed: true }); });
-      const gx = all(pm, 'Track').map(t => all(t, 'coord').map(c => { const v = c.textContent.trim().split(/\s+/); return [parseFloat(v[1]), parseFloat(v[0])]; }));
+      all(pm, 'LinearRing').filter(r => !/BoundaryIs$/.test(r.parentNode.localName)).forEach(r => { const pts = Geo.ring(coords(r)); if(pts.length<3) throw Error(name+': invalid boundary');
+        out.tracks.push({ name, pts, holes: [], closed: true }); });
+      const gx = all(pm, 'Track').map(t => all(t, 'coord').map(c => { const v = c.textContent.trim().split(/\s+/); return [num(v[1]), num(v[0])]; }));
       segs(out, name, all(pm, 'LineString').map(coords).concat(gx), merge);
-      all(pm, 'Point').forEach(g => { const p = coords(g)[0]; if (p) out.points.push({ name, p }); });
+      all(pm, 'Point').forEach(g => { const values=coords(g); if(values.length!==1) throw Error('Expected a single coordinate'); const p = checked(values[0]); if (p) out.points.push({ name, p }); });
     });
     return out;
   }
   /* Garmin MapSource / BaseCamp database: length-prefixed records after a signature. */
   function gdb(buf, merge) {
+    if(typeof merge!=='object' || !merge) merge={merge:!!merge,tol:20,links:[],skipped:0};
     const b = new Uint8Array(buf), v = new DataView(buf), out = { tracks: [], points: [] };
     if (String.fromCharCode(...b.subarray(0, 5)) !== 'MsRcf') throw new Error('This is not a Garmin GDB file. Esri geodatabases also use .gdb and are not supported.');
-    let o = 6, ver = 0;
-    const cstr = q => { let e = q; while (e < b.length && b[e]) e++; return [b.subarray(q, e), e + 1]; };
+    let o = 6, ver = 0, limit=b.length;
+    const cstr = q => { let e = q; while (e < limit && b[e]) e++; if(e>=limit) throw Error("Truncated GDB string"); return [b.subarray(q, e), e + 1]; };
     const str = a => new TextDecoder(ver >= 3 ? 'utf-8' : 'windows-1252').decode(a);
     const deg = q => v.getInt32(q, true) * (180 / 2147483648);
     while (o + 5 <= b.length) {
       const len = v.getInt32(o, true), type = String.fromCharCode(b[o + 4]), q0 = o + 5, end = q0 + len;
-      if (len < 0 || end > b.length) break;
+      if (len < 0 || end > b.length) throw Error('Truncated Garmin record');
+      limit=end;
       try {
-        if (type === 'D') ver = b[q0] - 107 + 1; // 'k' = 1, 'l' = 2, 'm' = 3
+        if (type === 'R') merge.routes=true;
+        else if (type === 'D') ver = b[q0] - 107 + 1; // 'k' = 1, 'l' = 2, 'm' = 3
         else if (type === 'W') {
           let [nm, q] = cstr(q0); const cls = v.getInt32(q, true); q = cstr(q + 4)[1] + 22;
-          const p = [deg(q), deg(q + 4)];
-          if (cls < 8 && ok(p)) out.points.push({ name: str(nm) || 'Point', p }); // 8 and up are hidden route shaping points
+          if(q+8>end) throw Error();
+          const p = checked([deg(q), deg(q + 4)]);
+          if (cls < 8) out.points.push({ name: str(nm) || 'Point', p }); // 8 and up are hidden route shaping points
         } else if (type === 'T') {
           let [nm, q] = cstr(q0); q += 5; // display flag, colour
           const n = v.getInt32(q, true), pts = []; q += 4;
-          for (let i = 0; i < n && q < end; i++) {
+          if(n<0 || n>(end-q)/11) throw Error();
+          for (let i = 0; i < n; i++) {
+            if(q+11>end) throw Error();
             pts.push([deg(q), deg(q + 4)]); q += 8;
             if (b[q++] === 1) q += 8; // altitude
             if (b[q++] === 1) q += 4; // time
             if (b[q++] === 1) q += 8; // depth
             if (ver >= 2 && b[q++] === 1) q += 8; // temperature
           }
+          if(q>end) throw Error();
           segs(out, str(nm) || 'Track', [pts], merge);
         }
-      } catch (e) { /* skip a damaged record, keep the rest */ }
-      o = end;
+      } catch (e) { throw Error('Damaged or unsupported Garmin record'); }
+      limit=b.length; o = end;
       if (type === 'A') o = cstr(o)[1]; // "MapSource" label follows the application record
     }
+    if(o!==b.length) throw Error('Truncated Garmin record header');
     return out;
   }
-  async function read(name, buf, merge) {
+  async function read(name, buf, enabled=false,tol=20) {
+    if(!buf.byteLength || buf.byteLength>MAX) throw Error('Choose a non-empty file up to 32 MiB');
+    const merge={merge:enabled===true,tol:Number.isFinite(tol)?Math.max(0,Math.min(tol,5000)):0,links:[],skipped:0};
     const ext = name.split('.').pop().toLowerCase(), b = new Uint8Array(buf);
+    if(!/^(gpx|kml|kmz|gdb|xml)$/.test(ext)) throw Error('Unsupported file extension');
+    if((ext==='kmz')!==(b[0]===80 && b[1]===75)) throw Error('File content does not match KMZ extension');
+    if(ext!=='gdb' && b[0]===77 && b[1]===115 && b[2]===82) throw Error('Use the .gdb extension');
     let r;
     if (b[0] === 0x4d && b[1] === 0x73 && b[2] === 0x52 || ext === 'gdb') r = gdb(buf, merge);
     else if (b[0] === 0x50 && b[1] === 0x4b) {
@@ -102,20 +157,31 @@
       const f = Object.values(z.files).filter(f => !f.dir && /\.kml$/i.test(f.name) && !/(^|\/)(__MACOSX\/|\._)/.test(f.name));
       if (!f.length) throw new Error('There is no KML inside this archive.');
       r = { tracks: [], points: [] };
-      const main = f.find(x => /^doc\.kml$/i.test(x.name)) || f.find(x => !x.name.includes('/'));
-      for (const x of main ? [main] : f) { const k = kml(xml(decode(await x.async('arraybuffer'))), merge); r.tracks.push(...k.tracks); r.points.push(...k.points); }
+      if(f.length>128 || Object.keys(z.files).length>2048) throw Error('Too many files inside KMZ');
+      const budget={left:MAX};
+      for(const x of f){
+        const d=xml(decode(await extract(x,budget)));
+        if(d.documentElement.localName!=='kml') throw Error('Invalid embedded KML');
+        const k=kml(d,merge);
+        for(const t of k.tracks) r.tracks.push(t);
+        for(const w of k.points) r.points.push(w);
+      }
     } else {
       if (!/^(gpx|kml|xml)$/.test(ext) && b[0] !== 0x3c && b[0] !== 0xef) throw new Error('Use a GPX, KML, KMZ or Garmin GDB file.');
       const d = xml(decode(buf)), tag = d.documentElement.localName.toLowerCase();
-      if (tag !== 'gpx' && !all(d, 'Placemark').length && tag !== 'kml') throw new Error('Use a GPX, KML, KMZ or Garmin GDB file.');
+      if (!['gpx','kml'].includes(tag) || (ext!=='xml' && ext!==tag)) throw new Error('Use a GPX, KML, KMZ or Garmin GDB file.');
       r = tag === 'gpx' ? gpx(d, merge) : kml(d, merge);
     }
     if (!r.tracks.length && !r.points.length) throw new Error('No tracks, boundaries or points were found in it.');
+    Geo.assertValid(r.tracks);
+    r.skipped=merge.skipped;
+    r.links=merge.links; r.routes=!!merge.routes;
     return r;
   }
   // Strip characters XML 1.0 cannot hold (control characters and the U+FFFE/U+FFFF noncharacters), then escape markup.
   const esc = s => String(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\uFFFE\uFFFF]/g, '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
   function toKML(title, tracks, points) {
+    Geo.assertValid(tracks);
     // toFixed then trim zeros: String(+x) would turn tiny values such as 1e-7 into exponent notation, which KML readers reject.
     const f = x => x.toFixed(8).replace(/\.?0+$/, '').replace(/^-0$/, '0');
     const c = p => `${f(p[1])},${f(p[0])},0`, rg = r => `<LinearRing><coordinates>${r.concat([r[0]]).map(c).join(' ')}</coordinates></LinearRing>`;
@@ -168,6 +234,7 @@ ${points.map(w => `<Placemark><name>${esc(w.name)}</name><Point><coordinates>${c
     const s = (a < 0) === cw ? r.slice() : r.slice().reverse(); s.push(s[0]); return s;
   }
   function toSHP(title, tracks, points, method) {
+    Geo.assertValid(tracks);
     const z = new (Zip())(), name = ['NAME', 'C', 120, 0];
     // File names inside the zip: remove characters that are illegal on Windows or in zip paths.
     const base = String(title).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim() || 'GPS_Area_Viewer';
@@ -202,5 +269,5 @@ ${points.map(w => `<Placemark><name>${esc(w.name)}</name><Point><coordinates>${c
     const out = new Uint8Array(len); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; }
     return out;
   }
-  root.IO = { read, gdb, toKML, toKMZ, toSHP, toPDF };
+  root.IO = { MAX, read, gdb, toKML, toKMZ, toSHP, toPDF };
 })(typeof window !== 'undefined' ? window : globalThis);

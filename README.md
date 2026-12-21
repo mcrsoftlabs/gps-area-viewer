@@ -1,22 +1,19 @@
-# GPS Area Viewer, web edition
+# GPS Area Viewer · Web v15
 
-A static app: plain HTML, CSS and JavaScript. No build step and no server code.
+Designed and developed by Mithun C Nair (MCR).
 
-**Try it:** double-click `index.html`.
+Copy this patch over the existing web-14 folder containing index.html. Keep vendor, icons and the manifest. Open the folder in VS Code and run Live Server. For the installed PWA use HTTPS at /gps-area-viewer/. Refresh after the new service worker activates. Save a copy of important projects before upgrading.
 
-**Use it on phones:** upload this whole folder to any static host with https (GitHub Pages, Netlify, Cloudflare Pages). Open the address on the phone and choose "Add to Home Screen". After the first visit the app opens offline; map backgrounds still need a connection.
+## Measuring land
 
-| File | Purpose |
-|---|---|
-| `js/geo.js` | Measurement, auto join, coordinate parsing |
-| `js/io.js` | GPX, KML, KMZ and Garmin GDB reading; KML, KMZ, SHP and PDF writing |
-| `js/sheet.js` | Sketch map and map image |
-| `js/app.js` | Interface |
-| `sw.js` | Offline support. Raise the number in `CACHE` with each release |
+- Merge segments defaults to off. When enabled, it connects consecutive open segments of one track within Gap tolerance. Dashed blue segments are estimates included in the length. Larger gaps stay separate. Previously merged tracks cannot be separated automatically. Reimport originals to recalculate them.
+- Auto Join requires unique reciprocal endpoint matches. Polygon checks are mandatory for imported, drawn, joined, edited and exported boundaries. An invalid editable outline must be corrected before Finish. Keep holes strictly inside the outline and apart from each other.
+- For multiple boundaries, Measure shows the individual sum, overlap and net area. Overlap counts land covered at least twice once. Net counts each parcel once. Edge sum adds individual perimeters, including shared edges and hole edges. Vector exports preserve individual features.
+- Coverage intersects straight segments in longitude and latitude and measures the resulting strips using the selected method. Use for local GPS estimates. Boundaries crossing the date line are unsupported. Very complex overlays may need a smaller selection. Verify survey work independently.
+- GPX, KML, KMZ, XML and Garmin GDB have a 32 MiB file limit. Embedded KML has a combined 32 MiB limit. KMZ reads all embedded KML documents without following external links. Garmin routes are unsupported. Invalid geometry rejects the affected file.
+- Work is saved in browser storage. Failed writes preserve the previous save. Export > Download project backup saves all tracks and points, including hidden ones. Import a Web v15 JSON backup to replace tracks, points and title. Unfinished drawings are not included. For a damaged older project, download its previous save before clearing browser storage.
+- Map imagery requires an internet connection. GPS calculations and file conversions run locally. Map providers can infer the area viewed.
 
-## Differences from desktop 2.6
+## Checking the release
 
-- Maps come from Esri (satellite), OpenStreetMap and OpenTopoMap. Google tiles are left out: Google's terms require its own API and a billing key on the web. Check each provider's terms before heavy or commercial use. Opened from disk, all three styles use Esri, because OpenStreetMap refuses pages that send no web address.
-- Garmin `.gdb` files are read directly, without GPSBabel. Tracks and waypoints are imported; saved routes are not.
-- Spherical methods use a radius of 6,378,137 m. If the desktop app uses another radius, change `R` in `js/geo.js` to match.
-- Auto join pairs two ends only when each is the other's single candidate within the tolerance.
+Open tests/index.html to run the regression suite with synthetic data. It uses the bundled libraries and does not access saved projects. Verify live tiles, touch editing, downloads, offline reopening and a real Garmin file on the intended devices before distribution.

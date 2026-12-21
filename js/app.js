@@ -6,7 +6,7 @@
   const small = matchMedia('(max-width:820px) and (min-height:481px),(max-width:559px)');
   const local = location.protocol === 'file:';
   /* ---------- State ---------- */
-  const S = { tracks: [], points: [], title: '', view: null, set: { method: 'geodesic', ua: 'ha', ud: 'km', tol: 20, validate: true, merge: true, close: false, names: true, layer: 'sat', tab: 'tracks' } };
+  const S = { tracks: [], points: [], title: '', view: null, set: { method: 'geodesic', ua: 'ha', ud: 'km', tol: 20, validate: true, merge: false, close: false, names: true, layer: 'sat', tab: 'tracks' } };
   const past = []; let seq = 1, openRow = null, saveFailed = false;
   // pen: the drawing or vertex edit in progress (never saved). picked: ids of ticked points, in tick order (never saved).
   let pen = null; const picked = new Set();
@@ -21,7 +21,8 @@
     if (own(G.AREA, s.ua)) set.ua = s.ua;
     if (own(G.DIST, s.ud)) set.ud = s.ud;
     if (Number.isFinite(s.tol) && s.tol > 0 && s.tol <= 5000) set.tol = s.tol;
-    for (const k of ['validate', 'merge', 'close', 'names']) if (typeof s[k] === 'boolean') set[k] = s[k];
+    for (const k of ['merge', 'close', 'names']) if (typeof s[k] === 'boolean') set[k] = s[k];
+    if(o.version!=='web-15') set.merge=false;
     if (typeof s.layer === 'string') set.layer = s.layer; // checked against LAYERS below
     if (typeof s.tab === 'string') set.tab = s.tab;       // checked against TABS below
     const tracks = (Array.isArray(o.tracks) ? o.tracks : [])
@@ -32,7 +33,18 @@
       .map(w => ({ ...w, id: seq++, name: String(w.name || 'Point'), p: w.p }));
     return { tracks, points, set, view: goodView(o.view) ? o.view : null, title: typeof o.title === 'string' ? o.title : '' };
   }
-  try { const o = JSON.parse(localStorage.getItem('gav-work') || 'null'); if (o && Array.isArray(o.tracks) && Array.isArray(o.points)) Object.assign(S, sane(o)); } catch (e) { /* start fresh */ }
+  let store,loadError='';
+  $('#recover').onclick=()=>{
+    const stored=localStorage.getItem('gav-work');
+    if(!stored) return;
+    const a=el('a',{href:URL.createObjectURL(new Blob([stored],{type:'application/json'})),download:'GPS-previous-save.json'});
+    document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+  };
+  try {store=Work.open(localStorage); if(store.data) Object.assign(S,sane(store.data));}
+  catch(e){
+    loadError='Cannot safely restore saved work. '+e.message;
+    try {$('#recover').hidden=!localStorage.getItem('gav-work');} catch {}
+  }
   try { const v = JSON.parse(localStorage.getItem('gav-view') || 'null'); if (goodView(v)) S.view = v; } catch (e) { /* default view */ }
   let timer; const save = () => { clearTimeout(timer); timer = setTimeout(saveNow, 300); };
   /* The map position has its own small key, so panning never rewrites the whole project. */
@@ -40,13 +52,27 @@
   function writeView() { try { if (S.view) localStorage.setItem('gav-view', JSON.stringify(S.view)); } catch (e) { /* not kept */ } }
   function saveNow() {
     writeView();
-    try { localStorage.setItem('gav-work', JSON.stringify({ ...S, view: undefined, tracks: S.tracks.map(t => ({ ...t, pts: t.pts.map(p => [+p[0].toFixed(8), +p[1].toFixed(8)]) })) })); saveFailed = false; }
-    catch (e) {
-      // Drop the old save, so an older, smaller copy cannot bring back work the user already deleted.
-      try { localStorage.removeItem('gav-work'); } catch (x) { /* ignore */ }
-      if (!saveFailed) toast('This work is too large to keep after you close the page. Export it before you leave.'); saveFailed = true;
+    const banner=$('#unsaved');
+    try {
+      if(!store) throw Error(loadError);
+      store.save(S); saveFailed=false; banner.hidden=true;
+    } catch(e){
+      saveFailed=true; banner.hidden=false;
+      $('#saveReason').textContent=(store && e.name==='QuotaExceededError'?'Storage full':e.message)+'. Autosave paused. Previous save retained.';
     }
   }
+  $('#backup').onclick=()=>{
+    const file=new Blob([Work.encode(S)],{type:'application/json'});
+    const a=el('a',{href:URL.createObjectURL(file),download:'GPS-Area-Viewer.web15.json'});
+    document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+  };
+  $('#projectSave').onclick=$('#backup').onclick;
+  addEventListener('beforeunload',e=>{
+    clearTimeout(timer); saveNow();
+    if((saveFailed && (S.tracks.length||S.points.length)) || (pen && (pen.log.length || (pen.mode!=='edit' && pen.pts.length)))){
+      e.preventDefault();e.returnValue=true;
+    }
+  });
   addEventListener('pagehide', saveNow);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveNow(); });
   const snap = () => { past.push({ tracks: S.tracks, points: S.points, title: S.title }); if (past.length > 30) past.shift(); };
@@ -58,19 +84,34 @@
   }
   $('#toast button').onclick = () => { undo(); };
   /* ---------- Measuring ---------- */
-  const cache = new WeakMap(), virtual = t => S.set.close && !t.closed && !t.held && t.pts.length > 2, shut = t => t.closed || virtual(t);
+  const cache=new WeakMap(), issues=new WeakMap();
+  function issue(t){
+    if(!issues.has(t)) issues.set(t,G.validatePolygon(t.pts,t.holes));
+    return issues.get(t);
+  }
+  const wants=t=>S.set.close && !t.closed && !t.held && t.pts.length>2;
+  const virtual=t=>wants(t) && !issue(t), shut=t=>t.closed || virtual(t);
   function m(t) {
     const k = S.set.method + shut(t); let c = cache.get(t); if (!c) cache.set(t, c = {});
     return c[k] || (c[k] = G.measureTrack(t, shut(t), S.set.method));
   }
-  function crosses(t) { let c = cache.get(t); if (!c) cache.set(t, c = {}); return 'x' in c ? c.x : (c.x = G.selfIntersects(t.pts)); }
   const fmt = (v, [, u, k]) => { v /= k; const d = /^(m|m\u00B2|ft|ft\u00B2|cents)$/.test(u) ? (v < 1000 ? 1 : 0) : u === 'km\u00B2' ? 4 : 3; return v.toLocaleString('en-IN', { minimumFractionDigits: v ? Math.min(d, v >= 1000 ? 2 : d) : 0, maximumFractionDigits: v >= 1000 ? Math.min(d, 2) : d }); };
   const fa = v => `${fmt(v, G.AREA[S.set.ua])} ${G.AREA[S.set.ua][1]}`, fd = v => `${fmt(v, G.DIST[S.set.ud])} ${G.DIST[S.set.ud][1]}`;
   const plural = (n, s, p) => `${n} ${n === 1 ? s : p || s + 's'}`;
   function totals() {
     const on = S.tracks.filter(t => t.on), b = on.filter(shut), o = on.filter(t => !shut(t)), sum = (l, k) => l.reduce((a, t) => a + m(t)[k], 0);
-    return { on, b, o, area: sum(b, 'area'), perim: sum(b, 'len'), open: sum(o, 'len') };
+    const gross=sum(b,'area'), perim=sum(b,'len'), open=sum(o,'len');
+    let stats={gross,net:gross,overlap:0,excess:0}, error='';
+    if(b.length>1){
+      try {
+        if(!lastStats || lastStats.method!==S.set.method || lastStats.b.length!==b.length || b.some((t,i)=>t!==lastStats.b[i]))
+          lastStats={b,method:S.set.method,stats:G.coverage(b,S.set.method)};
+        stats=lastStats.stats;
+      } catch(e){error=e.message;}
+    }
+    return {on,b,o,area:stats.net,perim,open,...stats,error};
   }
+  let lastStats;
   /* ---------- Map ---------- */
   const esri = n => `https://server.arcgisonline.com/ArcGIS/rest/services/${n}/MapServer/tile/{z}/{y}/{x}`;
   const osmLink = '\u00A9 <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors';
@@ -135,6 +176,7 @@
       const lines = t.closed ? [t.pts, ...t.holes].map(r => r.concat([r[0]])) : [t.pts];
       L.polyline(lines, { color: t.closed ? '#fff' : '#26180a', weight: 7, opacity: .9 }).on('click', pick).addTo(shapes);
       L.polyline(lines, { color: t.closed ? '#d6006a' : '#ffd400', weight: 3.5, interactive: false }).addTo(shapes);
+      if(Array.isArray(t.links) && t.links.length) L.polyline(t.links,{color:'#007cc2',dashArray:'5 5',weight:4,interactive:false}).addTo(shapes);
       if (!t.closed) {
         if (virtual(t)) L.polyline([t.pts[t.pts.length - 1], t.pts[0]], { color: '#fff', weight: 3.5, dashArray: '7 8', interactive: false }).addTo(shapes);
         for (const p of [t.pts[0], t.pts[t.pts.length - 1]]) L.circleMarker(p, { radius: 6, color: '#26180a', weight: 2.5, fillColor: '#ffd400', fillOpacity: 1, interactive: false }).addTo(shapes);
@@ -172,12 +214,17 @@
   function renderRead() {
     const t = totals(), line = !t.b.length && t.o.length, a = fmt(t.area, G.AREA[S.set.ua]);
     const held = t.o.filter(x => x.held).length, st = $('#status'); st.textContent = '';
-    $('#area').textContent = a; $('#perim').textContent = fmt(line ? t.open : t.perim, G.DIST[S.set.ud]); $('#plabel').textContent = line ? 'Distance' : 'Perimeter';
+    $('#areaLabel').textContent=t.b.length>1?'Net area':'Area';
+    $('#area').textContent = t.error?'—':a;
+    $('#coverage').hidden=t.b.length<2;
+    $('#coverage').textContent=t.error || ('Individual sum '+fa(t.gross)+' · Overlap '+fa(t.overlap)+' · Net '+fa(t.net)+' · Total edge length '+fd(t.perim)+(t.excess>t.overlap+0.001?' · Repeated area removed '+fa(t.excess):'')); $('#perim').textContent = fmt(line ? t.open : t.perim, G.DIST[S.set.ud]); $('#plabel').textContent = line ? 'Distance' : t.b.length>1?'Edge sum':'Perimeter';
     const n = Math.max(a.length, 5); $('#read').style.setProperty('--fs', Math.floor(500 / n) + 'px'); $('#read').style.setProperty('--fsm', Math.floor(300 / n) + 'px');
     if (!S.tracks.length) st.textContent = S.points.length ? plural(S.points.length, 'point') : 'No tracks yet';
     else if (!t.on.length) st.textContent = 'No tracks selected';
     else st.textContent = [t.b.length && plural(t.b.length, 'boundary', 'boundaries'), t.o.length && plural(t.o.length, 'open path') + (line ? '' : ` (${fd(t.open)})`)].filter(Boolean).join(', ') + (held ? ', ' : '. ');
     const warn = held ? `${held} not joined` : S.set.method === 'utm43' && t.on.some(x => { const b = G.bounds([x.pts]); return b.w < 72 || b.e > 78 || b.s < 0; }) ? 'Some data is outside UTM zone 43N.' : '';
+    if(t.error || t.overlap>0) st.append(el('b',{textContent:t.error || 'Overlap detected. Net area shown.'}));
+    if(t.o.some(x=>wants(x)&&issue(x))) st.append(el('b',{textContent:' Invalid closure kept open.'}));
     if (warn) st.append(el('b', { textContent: warn }));
   }
   function row(kind, o, right, sub, warn, extra) {
@@ -209,8 +256,8 @@
     for (const t of S.tracks) {
       const c = el('input', { type: 'checkbox', name: 'include', checked: t.on }); c.setAttribute('aria-label', `Include ${t.name}`);
       c.onchange = () => { S.tracks = S.tracks.map(x => x.id === t.id ? { ...x, on: c.checked } : x); render(); const n = $(`[data-id="${t.id}"] input`); if (n) n.focus({ preventScroll: true }); };
-      const v = m(t), bad = shut(t) && crosses(t);
-      const sub = t.held || (bad ? 'Boundary crosses itself, so the area may be wrong' : shut(t) ? `${virtual(t) ? 'Closed with a straight line' : 'Boundary'}, ${fd(v.len)} around${t.holes.length ? `, ${plural(t.holes.length, 'enclave')} removed` : ''}` : `Open path, ${t.pts.length.toLocaleString('en-IN')} points`);
+      const v = m(t), bad = wants(t) && issue(t);
+      const sub = t.held || (bad ? 'Kept open: '+issue(t) : shut(t) ? `${virtual(t) ? 'Closed with a straight line' : 'Boundary'}, ${fd(v.len)} around${t.holes.length ? `, ${plural(t.holes.length, 'enclave')} removed` : ''}` : `Open path, ${t.pts.length.toLocaleString('en-IN')} points`);
       box.append(row('tracks', t, shut(t) ? fa(v.area) : fd(v.len), sub, t.held || bad, el('label', { className: 'tick' }, c)));
     }
     $('#trackbar').hidden = !S.tracks.length; const any = S.tracks.some(t => t.on); $('#all').textContent = any ? 'Select none' : 'Select all'; $('#rmsel').disabled = !any;
@@ -262,8 +309,27 @@
   }
   async function load(files) {
     if (!files.length) return; toast('Reading\u2026');
-    const got = [], fail = [];
-    for (const f of files) { try { got.push([await IO.read(f.name, await f.arrayBuffer(), S.set.merge), f.name.replace(/\.[^.]+$/, '')]); } catch (e) { fail.push(`${f.name}: ${e.message}`); } }
+    if(pen) return toast('Finish or cancel editing before importing.');
+    const got = [], fail = [], notices=[];
+    if(files.some(f=>/\.json$/i.test(f.name))){
+      try {
+        if(files.length!==1 || files[0].size>256*1024*1024) throw Error('Open one project backup up to 256 MiB');
+        const o=Work.parse(await files[0].text());
+        if(o.version!=='web-15') throw Error('Choose a Web v15 project backup');
+        if(!confirm('Replace current tracks and points with this backup? You can undo this.')) return;
+        const data=sane(o);snap();S.tracks=data.tracks;S.points=data.points;S.title=data.title;render();fit();toast('Project data restored',true);
+      } catch(e){toast(e.message);}
+      return;
+    }
+    for(const f of files) try{
+      if(f.size>IO.MAX) throw Error('File exceeds 32 MiB');
+      const r=await IO.read(f.name,await f.arrayBuffer(),S.set.merge,S.set.tol);
+      if(r.skipped) notices.push(r.skipped+' gaps beyond tolerance kept separate');
+      if(r.links.length) notices.push(r.links.length+' estimated links shown dashed blue');
+      if(r.routes) notices.push('Garmin routes skipped');
+      got.push([r,f.name.replace(/\.[^.]+$/,'')]);
+    }catch(e){fail.push(f.name+': '+e.message);}
+    fail.push(...notices);
     if (got.length) { snap(); got.forEach(g => add(...g)); render(); fit(got.flatMap(([r]) => r.tracks.map(t => t.pts).concat([r.points.map(w => w.p)]))); }
     const nt = got.reduce((a, [r]) => a + r.tracks.length, 0), np = got.reduce((a, [r]) => a + r.points.length, 0);
     const ok = `Imported ${[nt && plural(nt, 'track'), np && plural(np, 'point')].filter(Boolean).join(' and ')}`;
@@ -288,16 +354,16 @@
   });
   $('#all').onclick = () => { const on = !S.tracks.some(t => t.on); S.tracks = S.tracks.map(t => ({ ...t, on })); render(); };
   $('#rmsel').onclick = () => { const n = S.tracks.filter(t => t.on).length; snap(); S.tracks = S.tracks.filter(t => !t.on); render(); toast(`Removed ${plural(n, 'track')}`, true); };
-  $('#clear').onclick = () => { snap(); Object.assign(S, { tracks: [], points: [], title: '' }); if (pin) { pin.remove(); pin = null; } dismissed = false; render(); toast('Everything cleared', true); };
-  $('#tol').onchange = e => { const v = parseFloat(e.target.value.replace(',', '.')); if (v > 0 && v <= 5000) S.set.tol = v; else toast('Enter a gap tolerance between 0 and 5,000 metres.'); e.target.value = S.set.tol; save(); };
+  $('#clear').onclick = () => { if(pen) penCancel(); snap(); Object.assign(S, { tracks: [], points: [], title: '' }); if (pin) { pin.remove(); pin = null; } dismissed = false; render(); saveNow(); toast(saveFailed?'Cleared in memory only':'Everything cleared', true); };
+  $('#tol').onchange = e => { const v = Number(e.target.value.replace(',', '.')); if (v > 0 && v <= 5000) S.set.tol = v; else toast('Enter a gap tolerance between 0 and 5,000 metres.'); e.target.value = S.set.tol; save(); };
   $('#join').onclick = () => {
     const r = G.join(S.tracks, S.set.tol, S.set.validate);
     if (!r.open) return toast('Select at least one open path with two or more points to join.');
     snap(); S.tracks = r.tracks; render(); body.scrollTop = 0;
     const say = [r.closed && `Closed ${plural(r.closed, 'boundary', 'boundaries')}`, r.joined && `Joined ${plural(r.joined, 'longer open path')}`, r.held && `${plural(r.held, 'path')} left open`].filter(Boolean).join('. ');
-    toast(say + '.' + (r.crossed ? ' A boundary that crosses itself was not closed.' : ''), true);
+    toast(say + '.' + (r.crossed ? ' Invalid boundaries were left open.' : ''), true);
   };
-  for (const k of ['validate', 'merge', 'close', 'names']) { const i = $('#' + k); i.checked = S.set[k]; i.onchange = () => { S.set[k] = i.checked; render(); }; }
+  for (const k of ['merge', 'close', 'names']) { const i = $('#' + k); i.checked = S.set[k]; i.onchange = () => { S.set[k] = i.checked; render(); }; }
   $('#tol').value = S.set.tol;
   // Units only change the numbers on screen, so skip the map redraw.
   for (const [id, src] of [['ua', G.AREA], ['ud', G.DIST]]) { const s = $('#' + id); for (const k in src) s.append(el('option', { value: k, textContent: src[k][1], title: src[k][0] })); s.value = S.set[id]; s.onchange = () => { S.set[id] = s.value; renderRead(); renderLists(); renderExport(); save(); }; }
@@ -331,7 +397,9 @@
   function joinPoints(closed) {
     const list = chosen(), need = closed ? 3 : 2;
     if (list.length < need) return toast(`Tick at least ${need} points to make ${closed ? 'a boundary' : 'a track'}.`);
-    snap(); S.tracks = S.tracks.concat([{ id: seq++, name: closed ? 'Boundary from points' : 'Track from points', src: '', on: true, held: null, closed, holes: [], pts: list.map(w => w.p.slice()) }]);
+    const problem=closed && G.validatePolygon(list.map(w=>w.p));
+    if(problem) return toast(problem);
+    snap(); S.tracks = S.tracks.concat([{ id: seq++, name: closed ? 'Boundary from points' : 'Track from points', src: '', on: true, held: null, closed, holes: [], pts: closed ? G.ring(list.map(w=>w.p.slice())) : list.map(w=>w.p.slice()) }]);
     picked.clear(); tab('tracks', true); render(); toast(`Made ${closed ? 'a boundary' : 'a track'} from ${plural(list.length, 'point')}, joined in the order you ticked them`, true);
   }
   $('#pall').onclick = () => { if (picked.size && picked.size === S.points.length) picked.clear(); else S.points.forEach(w => picked.add(w.id)); renderPoints(); };
@@ -361,7 +429,7 @@
         + (pen.log.length ? ` ${plural(pen.log.length, 'change')} so far.` : '');
     }
     else if (!n) s = 'Tap the map to place the first point.';
-    else if (poly) { if (n < 3) s = `${plural(n, 'point')}. A polygon needs at least 3.`; else { const v = ms(true); s = `${plural(n, 'point')}, ${fa(v.area)}, ${fd(v.len)} around`; } }
+    else if (poly) { if (n < 3) s = `${plural(n, 'point')}. A polygon needs at least 3.`; else if(G.validatePolygon(pen.pts)) s=G.validatePolygon(pen.pts); else { const v = ms(true); s = `${plural(n, 'point')}, ${fa(v.area)}, ${fd(v.len)} around`; } }
     else s = n < 2 ? '1 point. Tap again to continue the line.' : `${plural(n, 'point')}, ${fd(ms(false).len)}`;
     $('#drawmsg').textContent = s; $('.seg').hidden = edit;
     for (const [id, on] of [['#mtrack', pen.mode === 'track'], ['#mpoly', poly], ['#dtrack', pen.mode === 'track'], ['#dpoly', poly]]) $(id).setAttribute('aria-pressed', on);
@@ -403,7 +471,7 @@
     }
     pen = { mode, pts: [], id: null, closed: false, log: [], sel: -1, show: [], dots: new Map(), line: null, edge: null, fill: null, up: isUp() };
     lastTap = { i: -1, t: 0 };
-    if (mode === 'edit') { pen.id = t.id; pen.pts = t.pts.map(p => p.slice()); pen.closed = t.closed; }
+    if (mode === 'edit') { pen.original=t; pen.id = t.id; pen.pts = t.pts.map(p => p.slice()); pen.closed = t.closed; }
     map.doubleClickZoom.disable(); $('#map').classList.add('drawing'); $('#drawbar').hidden = false; showEmpty(); draw();
     if (small.matches) height(0); // give the map the whole screen while drawing
     if (mode === 'edit') setTimeout(() => { if (pen) fit([t.pts]); }, 260);
@@ -440,13 +508,18 @@
       const id = pen.id;
       if (!S.tracks.some(t => t.id === id)) { penStop(); return toast('That track is no longer in the list, so nothing was changed.'); }
       if (!pen.log.length) { penStop(); return toast('No changes were made.'); }
+      const old=S.tracks.find(t=>t.id===id);
+      if(old!==pen.original) return toast('Track changed. Cancel and reopen the edit.');
+      const problem=old.closed && G.validatePolygon(pts,old.holes);
+      if(problem) return toast(problem);
       const what = editSummary();
-      snap(); S.tracks = S.tracks.map(t => t.id === id ? { ...t, pts } : t); penStop(); render();
+      snap(); S.tracks = S.tracks.map(t => t.id === id ? { ...t, pts:t.closed?G.ring(pts):pts, links:[] } : t); penStop(); render();
       return toast(`Edited the track: ${what}`, true);
     }
     if (pts.length < (poly ? 3 : 2)) return toast(poly ? 'A polygon needs at least 3 points.' : 'A track needs at least 2 points.');
+    if(poly && G.validatePolygon(pts)) return toast(G.validatePolygon(pts));
     const base = poly ? 'Drawn polygon' : 'Drawn track', name = `${base} ${nextNum(base)}`;
-    snap(); S.tracks = S.tracks.concat([{ id: seq++, name, src: '', on: true, held: null, closed: poly, holes: [], pts }]);
+    snap(); S.tracks = S.tracks.concat([{ id: seq++, name, src: '', on: true, held: null, closed: poly, holes: [], pts:poly?G.ring(pts):pts }]);
     penStop(); tab('tracks', true); render(); toast(`Added ${name}`, true);
   }
   map.on('click', e => { if (!pen) return; if (pen.mode === 'edit') return editClick(e); const p = e.latlng.wrap(); pen.pts.push([p.lat, p.lng]); penRender(); });
@@ -583,7 +656,10 @@
   $('#title').oninput = e => { S.title = e.target.value; save(); };
   async function output(id, share, hint = '') {
     const t = totals(), tr = t.on, name = title(), file = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').slice(0, 100);
-    const d = () => ({ title: name, points: S.points, names: S.set.names, area: fa(t.area), perim: fd(t.perim), openLen: t.o.length ? fd(t.open) : '', method: G.METHODS[S.set.method].name, date: new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }), tracks: tr.map(x => ({ ...x, virtual: virtual(x), value: fa(m(x).area) })) });
+    if(pen) throw Error('Finish or cancel drawing before exporting');
+    G.assertValid(tr);
+    if(t.error && ['pdf','png'].includes(id)) throw Error(t.error);
+    const d = () => ({ title: name, multi:t.b.length>1, overlap:fa(t.overlap), gross:fa(t.gross), points: S.points, names: S.set.names, area: fa(t.area), perim: fd(t.perim), openLen: t.o.length ? fd(t.open) : '', method: G.METHODS[S.set.method].name, date: new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }), tracks: tr.map(x => ({ ...x, virtual: virtual(x), value: fa(m(x).area) })) });
     let data, ext = id, type, note = '';
     if (id === 'pdf') { data = await Sheet.sketch(d()); type = 'application/pdf'; }
     else if (id === 'png') {

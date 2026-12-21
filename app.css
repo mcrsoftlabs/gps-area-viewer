@@ -179,3 +179,6 @@ dialog h2{font-size:24px;font-stretch:88%}dialog p{margin:12px 0}
 #xempty{position:absolute;top:4px;right:4px;width:44px;height:44px;padding:0;display:grid;place-items:center;border:0;border-radius:50%;background:none;color:var(--dim);font:inherit;font-size:26px;line-height:1;cursor:pointer}
 #xempty:hover{background:var(--soft);color:var(--ink)}
 #xempty:focus-visible{outline:2px solid var(--ink);outline-offset:-2px}
+#unsaved{position:fixed;z-index:2400;left:50%;top:8px;transform:translateX(-50%);width:min(480px,94vw);padding:10px;background:var(--bg);border:2px solid var(--warn);color:var(--warn);border-radius:10px;box-shadow:0 2px 14px #0003}
+#coverage{font-weight:600;line-height:1.5}
+#projectSave{margin-top:8px}
