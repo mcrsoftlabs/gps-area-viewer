@@ -1,8 +1,8 @@
-// web-18.2 · Dedicated, disposable worker. No project storage or network uploads.
+// web-18 · Dedicated, disposable worker. No project storage or network uploads.
 self.window=self;
 importScripts('../vendor/geographiclib.js','../vendor/jszip.js','../vendor/sax.js','../vendor/jsts.js',
-  'geo.js?v=web-18.2','survey.js?v=web-18.2','layers.js?v=web-18.2','table.js?v=web-18.2','io.js?v=web-18.2','work.js?v=web-18.2');
-if([Geo,IO,Work,Layers,Table,Survey].some(x=>x.release!=='web-18.2')) throw Error('Worker version mismatch');
+  'geo.js?v=web-18','survey.js?v=web-18','layers.js?v=web-18','table.js?v=web-18','io.js?v=web-18','work.js?v=web-18');
+if([Geo,IO,Work,Layers,Table,Survey].some(x=>x.release!=='web-18')) throw Error('Worker version mismatch');
 
 // Keep just the nodes used by IO, skipping timestamps and extensions.
 class Element {
