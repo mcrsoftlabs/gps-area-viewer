@@ -281,3 +281,35 @@ body:has(#map.drawing) #toast{top:calc(96px + env(safe-area-inset-top));bottom:a
  #frame .layers{display:grid;grid-template-columns:1fr 1fr;width:262px}
  #frame .layers button{padding-inline:3px;min-width:0;font-size:13px;overflow-wrap:anywhere}
 }
+
+/* Key-free Google Maps reference. The original canvas keeps its own camera. */
+#reference{position:fixed;inset:0 0 0 auto;width:min(34vw,560px);z-index:1700;
+ display:flex;flex-direction:column;gap:10px;padding:14px;background:var(--bg);
+ border-left:1px solid var(--line);overflow:auto;overscroll-behavior:contain}
+.refHead,.refActions{display:flex;gap:8px;align-items:center;justify-content:space-between}
+.refHead h2{font-size:21px}
+#reference .btn,#reference .main{font-size:14px;min-height:42px;display:grid;place-items:center;padding:7px;text-align:center}
+#refClose{padding-inline:16px!important}
+.refActions>*{flex:1}
+#refCanvas{flex:1;min-height:210px;background:var(--soft)}
+#refCanvas iframe{display:block;width:100%;height:100%;border:0}
+#reference footer{display:grid;gap:6px;font-size:14px}
+#refNote{font-size:13px;color:var(--dim)}
+#googleButton[aria-expanded=true]{box-shadow:inset 0 0 0 2px var(--key)}
+@media(min-width:1200px) and (min-height:520px){
+ body.comparing #frame{margin-right:min(34vw,560px)}
+ body.comparing #frame .layers{display:grid;grid-template-columns:1fr 1fr;width:280px}
+ body.comparing .layers button{padding-inline:4px}
+ body.comparing #toast{left:calc(50% + 196px - min(17vw,280px))}
+}
+@media(max-width:1199px),(max-height:519px){
+ #reference{inset:0;width:100%;padding:calc(8px + env(safe-area-inset-top)) 10px calc(8px + env(safe-area-inset-bottom));gap:6px}
+ body.comparing>:is(header,#panel,#frame){visibility:hidden}
+ #refSync{display:none!important}
+ #reference #refSync{display:none!important}
+}
+@media(max-height:519px){
+ #reference{display:grid;grid-template-columns:220px 1fr;grid-template-rows:auto auto 1fr}
+ #refCanvas{grid-row:1/4;grid-column:2}
+ #reference footer{align-content:start}
+}

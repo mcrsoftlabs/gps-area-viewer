@@ -1,10 +1,10 @@
-# GPS Area Viewer · Web v18.1
+# GPS Area Viewer · Web v18.2
 
 Designed and developed by Mithun C Nair (MCR).
 
-Download a JSON backup of important work before upgrading. Close older tabs. Extract the patch over the Web v18 folder containing index.html, preserving subfolders. Keep existing vendor files. Serve the folder with VS Code Live Server or Python's HTTP server. Use HTTPS for the installed PWA at /gps-area-viewer/. After the new service worker activates, reload and check About for Web v18.1.
+Download a JSON backup of important work before upgrading. Close older tabs. Extract the patch over the Web v18.1 folder containing index.html, preserving subfolders. Keep existing vendor files. Serve the folder with VS Code Live Server or Python's HTTP server. Use HTTPS for the installed PWA at /gps-area-viewer/. After the new service worker activates, reload and check About for Web v18.2.
 
-## Web v18.1 field guide
+## Web v18.2 field guide
 
 - Tracks → Layers searches by name, type and source. Source groups switch a file's layers on or off. Filters only narrow the list. Select matches to replace the current checked set, or expand one row and choose Select only.
 - Tracks → Layer tools → Split by target area uses the active measurement method. Select one actual polygon, set the target unit and choose a side. A straight latitude or longitude cut may give multiple pieces. Sum the Target pieces. Check the result against the original before field use. Straight cuts in geographic coordinates can introduce small measurement differences, particularly over long distances.
@@ -55,12 +55,14 @@ Select only the intended open path and press Join selected tracks. If the first 
 
 Serve tests/index.html over HTTP(S) with IndexedDB and Workers enabled for all 140 checks to run the regression suite with synthetic data. It uses the bundled libraries and does not access saved projects. Verify live tiles, touch editing, downloads, offline reopening and a real Garmin file on the intended devices before distribution.
 
-## Maps in Web v18.1
+## Maps in Web v18.2
 
 Serve the app over HTTPS or localhost. The former Streets option is now explicitly labelled OpenStreetMap. Direct file opening instead labels its fallback Esri Streets.
 
-Google Maps opens a choice of Roadmap, Satellite, Hybrid and Terrain. Open this view sends only the current map centre, zoom and base style to a Google Maps URL. Hybrid uses satellite on that external link. The embedded option uses the official Google Maps JavaScript API and keeps editable Leaflet overlays.
+Choose Google Maps to open a separate reference view without entering an API key. Google receives the main map centre and zoom on opening. The view is independent. Panning the reference does not edit the project or send tracks. On large screens use Match main map after moving the main map. On smaller screens close and reopen the reference. Reload view returns to the requested centre. Google controls the embedded map and actual zoom. If embedding is blocked, choose Open externally. A connection is required. No Google imagery is cached by the app or included in exports.
 
-For embedded use, enable Maps JavaScript API and billing for your Google project. Restrict a browser key to that API and the intended website referrers (e.g. https://mcrsoftlabs.github.io/* or http://127.0.0.1:48731/* for desktop). Set quotas. Enter the key at runtime. To preconfigure a deployment, use the google-maps-key meta content in index.html with a restricted public browser key. Browser keys are visible to visitors. Never embed server keys. No key is included. The app does not save the typed key in projects, backups or browser storage.
+Optional API options offers a choice of Roadmap, Satellite, Hybrid and Terrain. Open this view sends only the current map centre, zoom and base style to a Google Maps URL. Hybrid uses satellite on that external link. The editable option uses the official Google Maps JavaScript API and keeps editable Leaflet overlays.
+
+Only for the optional editable Google base layer, enable Maps JavaScript API and billing for your Google project. Restrict a browser key to that API and the intended website referrers (e.g. https://mcrsoftlabs.github.io/* or http://127.0.0.1:48731/* for desktop). Set quotas. Enter the key at runtime. To preconfigure a deployment, use the google-maps-key meta content in index.html with a restricted public browser key. Browser keys are visible to visitors. Never embed server keys. No key is included. The app does not save the typed key in projects, backups or browser storage.
 
 Google Maps is opt-in each time the page opens. Returning to another base layer stops synchronizing Google. The last non-Google layer is saved. Google imagery is not included in image exports. Switch layers for PNG, or use PDF for a vector-style sketch. Online map providers receive view requests. Map details and coverage vary by location and zoom.

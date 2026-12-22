@@ -1,9 +1,9 @@
 window.gavStartup=(async function () {
   'use strict';
-  if(window.gavReady!=='web-18.1'){
+  if(window.gavReady!=='web-18.2'){
     const notice=document.createElement('p');
     notice.style.cssText='position:fixed;inset:0;z-index:5000;padding:8%;background:white;color:#12392e';
-    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v18.1.';
+    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v18.2.';
     document.body.append(notice);
     if('serviceWorker' in navigator && location.protocol!=='file:')
       navigator.serviceWorker.register(new URL('../sw.js',document.currentScript.src).href,{updateViaCache:'none'}).catch(console.warn);
@@ -250,7 +250,53 @@ window.gavStartup=(async function () {
     $('#googleLink').href='https://www.google.com/maps/@?'+query;
   }
   $('#googleStyle').onchange=updateLink;
-  $('#googleButton').onclick=()=>{
+  // Reference is a separate Google-owned document. Never send the GPS project.
+  const reference=$('#reference'),refButton=$('#googleButton');
+  let refView,refTimer;
+  function renderReference(){
+    clearTimeout(refTimer);
+    const {center,zoom}=refView;
+    const point=[center.lat,center.lng].map(n=>n.toFixed(6)).join(',');
+    const z=String(Math.min(21,Math.max(1,Math.round(zoom))));
+    const iframe=document.createElement('iframe');
+    iframe.title='Google Maps reference';
+    iframe.referrerPolicy='strict-origin-when-cross-origin';
+    iframe.allowFullscreen=true;
+    const note=$('#refNote');
+    note.textContent='Loading Google Maps…';
+    const warn=()=>{note.textContent='Map missing? Check your connection or choose Open externally.';};
+    refTimer=setTimeout(warn,14000);
+    iframe.onload=()=>{
+      if(!iframe.isConnected)return;
+      clearTimeout(refTimer);
+      note.textContent='Reference only. Edit tracks on the main map.';
+    };
+    iframe.onerror=warn;
+    iframe.src='https://www.google.com/maps?'+new URLSearchParams({q:point,z,output:'embed'});
+    $('#refLocation').textContent='Requested centre · '+point.replace(',',', ');
+    $('#refLink').href='https://www.google.com/maps/@?'+new URLSearchParams({api:'1',map_action:'map',center:point,zoom:z});
+    if(/QtWebEngine/i.test(navigator.userAgent))$('#refLink').target='_self';
+    $('#refCanvas').replaceChildren(iframe);
+  }
+  function closeReference(){
+    clearTimeout(refTimer);
+    $('#refCanvas').replaceChildren();
+    reference.hidden=true;document.body.classList.remove('comparing');
+    refButton.setAttribute('aria-expanded','false');refButton.focus({preventScroll:true});
+  }
+  function matchReference(){refView=camera();renderReference();}
+  refButton.onclick=()=>{
+    if(!reference.hidden)return closeReference();
+    refView=camera();
+    reference.hidden=false;document.body.classList.add('comparing');
+    refButton.setAttribute('aria-expanded','true');
+    renderReference();$('#refClose').focus({preventScroll:true});
+  };
+  $('#refClose').onclick=closeReference;
+  $('#refSync').onclick=matchReference;
+  $('#refRetry').onclick=renderReference;
+  $('#refAdvanced').onclick=()=>{
+    closeReference();
     updateLink();
     if(/QtWebEngine/i.test(navigator.userAgent))$('#googleLink').target='_self';
     $('#keyLabel').hidden=!!configured||!!window.google?.maps?.Map;
@@ -754,7 +800,7 @@ window.gavStartup=(async function () {
     q={...q,method:S.set.method,close:S.set.close,tol:S.set.tol,merge:S.set.merge};
     let worker;
     if(!local&&window.Worker){
-      try{worker=new Worker(new URL('js/worker.js?v=web-18.1',document.baseURI));}catch{}
+      try{worker=new Worker(new URL('js/worker.js?v=web-18.2',document.baseURI));}catch{}
     }
     if(!worker){
       $('#operation').textContent='Local processing · cancel between steps';
@@ -869,6 +915,7 @@ window.gavStartup=(async function () {
   $('#undo').onclick=()=>undo();$('#redo').onclick=()=>undo(true);
   addEventListener('keydown', e => {
     if(document.querySelector('dialog[open]'))return;
+    if(!reference.hidden&&e.key==='Escape'){e.preventDefault();closeReference();return;}
     if(cutting&&e.key==='Escape'){cancelCut();return;}
     // While drawing: Escape cancels, Enter (with nothing focused) finishes, and Ctrl+Z removes the last point instead of undoing the project.
     if (pen && !/INPUT|SELECT/.test(e.target.tagName) && !$('#dlg').open) {
@@ -1262,5 +1309,5 @@ window.gavStartup=(async function () {
      (d.mode!=='edit'||(S.tracks[d.index]&&Array.isArray(d.log)&&d.pts.length>=2))){
     penStart(d.mode,S.tracks[d.index]);pen.pts=d.pts;pen.log=d.log||[];penRender();toast('Recovered unfinished drawing');
   }else if(restored&&(S.tracks.length||S.points.length))toast('Recovered working map');
-  window.gavStarted='web-18.1';
+  window.gavStarted='web-18.2';
 })();
