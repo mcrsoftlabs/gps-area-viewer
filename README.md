@@ -1,10 +1,10 @@
-# GPS Area Viewer · Web v18.3
+# GPS Area Viewer · Web v18.4
 
 Designed and developed by Mithun C Nair (MCR).
 
-Download a JSON backup of important work before upgrading. Close older tabs. Extract the patch over the Web v18 folder containing index.html, preserving subfolders. Keep existing vendor files. Serve the folder with VS Code Live Server or Python's HTTP server. Use HTTPS for the installed PWA at /gps-area-viewer/. After the new service worker activates, reload and check About for Web v18.3.
+Download a JSON backup of important work before upgrading. Close older tabs. Extract the patch over the Web v18.3 folder containing index.html, preserving subfolders. Keep existing vendor files. Serve the folder with VS Code Live Server or Python's HTTP server. Use HTTPS for the installed PWA at /gps-area-viewer/. After the new service worker activates, reload and check About for Web v18.4.
 
-## Web v18.3 field guide
+## Web v18.4 field guide
 
 - The compact header places area and perimeter side by side where space permits. The Tracks tab keeps Coordinate grid and Map labels. The Layer tools panel has been removed.
 - Projects opens with an empty name field. Enter a name for a new copy or use Replace on a saved item. Point buffers remain available in Points.

@@ -105,5 +105,5 @@
       };
     });
   }
-  root.Work={release:'web-18.3',open,parse,encode,history,connect};
+  root.Work={release:'web-18.4',open,parse,encode,history,connect};
 })(typeof window==='undefined'?globalThis:window);
