@@ -264,3 +264,20 @@ body:has(#map.drawing) #toast{top:calc(96px + env(safe-area-inset-top));bottom:a
 #sources{max-height:185px;overflow:auto}
 #sources label{display:flex;align-items:center;gap:8px;min-height:44px;overflow-wrap:anywhere}
 #sources input{accent-color:var(--key);flex:none;width:18px;height:18px}
+
+#googleBase{position:absolute;inset:var(--t) var(--b) var(--b) var(--l);isolation:isolate;background:#e8eeee}
+.usingGoogle #map{background:transparent;clip-path:inset(0 0 42px)}
+.usingGoogle .leaflet-bottom{bottom:42px}
+.usingGoogle #neat{clip-path:inset(0 0 50px)}
+.usingGoogle #drawbar{bottom:60px}
+#googleForm h3{font-size:16px;margin:18px 0 8px}
+#googleForm small{display:block;line-height:1.45;color:var(--dim)}
+#googleForm .stack,#googleLink{margin:10px 0}
+#googleLink{display:flex;align-items:center;justify-content:center;text-align:center}
+#googlePicker{max-height:90dvh;overflow:auto}
+#googleStatus{font-size:14px}
+#frame .layers{max-width:calc(100% - var(--l) - 84px);flex-wrap:wrap}
+@media(max-width:950px){
+ #frame .layers{display:grid;grid-template-columns:1fr 1fr;width:262px}
+ #frame .layers button{padding-inline:3px;min-width:0;font-size:13px;overflow-wrap:anywhere}
+}

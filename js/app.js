@@ -1,9 +1,9 @@
 window.gavStartup=(async function () {
   'use strict';
-  if(window.gavReady!=='web-18'){
+  if(window.gavReady!=='web-18.1'){
     const notice=document.createElement('p');
     notice.style.cssText='position:fixed;inset:0;z-index:5000;padding:8%;background:white;color:#12392e';
-    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v18.';
+    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v18.1.';
     document.body.append(notice);
     if('serviceWorker' in navigator && location.protocol!=='file:')
       navigator.serviceWorker.register(new URL('../sw.js',document.currentScript.src).href,{updateViaCache:'none'}).catch(console.warn);
@@ -174,6 +174,7 @@ window.gavStartup=(async function () {
   };
   // OpenStreetMap refuses tiles to pages opened straight from disk, which send no referrer.
   if (local) {
+    $('[data-layer="osm"]').textContent='Esri Streets';
     LAYERS.osm = { url: esri('World_Street_Map'), max: 18, credit: 'Map: Esri and contributors', html: 'Map: Esri and contributors', dim: 1 };
     LAYERS.topo = { url: esri('World_Topo_Map'), max: 18, credit: 'Map: Esri and contributors', html: 'Map: Esri and contributors', dim: 1 };
   }
@@ -193,15 +194,102 @@ window.gavStartup=(async function () {
     L.DomEvent.disableClickPropagation(d); return d;
   } });
   map.addControl(new Tools()); L.control.zoom({ position: 'topright' }).addTo(map);
+  // Keep the last regular base in project data. Google is opt-in for this page only.
+  const host=$('#googleBase'),picker=$('#googlePicker'),field=$('#googleKey');
+  let googleMap=null,active=false,epoch=0,loading=false,broken=false;
+  const configured=document.querySelector('meta[name="google-maps-key"]')?.content.trim();
+  function pressed(id){
+    $$('.layers button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.layer===id));
+  }
+  function stopGoogle(){
+    ++epoch;active=false;host.hidden=true;$('#frame').classList.remove('usingGoogle');
+    $('#googleButton').textContent='Google Maps';
+  }
+  function camera(){
+    const c=map.getCenter().wrap();
+    return {center:{lat:c.lat,lng:c.lng},zoom:map.getZoom(),heading:0,tilt:0};
+  }
+  function syncGoogle(){
+    if(!active)return;
+    googleMap.moveCamera(camera());
+    host.style.visibility=googleMap.getZoom()===map.getZoom()?'visible':'hidden';
+  }
+  map.on('move resize zoomend',syncGoogle);
+  function googleError(){
+    broken=true;loading=false;
+    if(active)setLayer(S.set.layer);
+    $('#googleUse').disabled=true;
+    $('#googleStatus').textContent='Google Maps could not load. Check your key, billing and allowed websites, then reload to retry.';
+    if(!picker.open)toast($('#googleStatus').textContent);
+  }
+  function showGoogle(ticket){
+    if(ticket!==epoch||broken||!picker.open)return;
+    const style=$('#googleStyle').value;
+    try{
+      host.hidden=false;
+      if(!googleMap){
+        googleMap=new google.maps.Map(host,{...camera(),mapTypeId:style,
+          disableDefaultUI:true,clickableIcons:false,keyboardShortcuts:false,
+          gestureHandling:'none',isFractionalZoomEnabled:false,renderingType:'RASTER'});
+        googleMap.addListener('idle',()=>{
+          if(active&&googleMap.getZoom()!==map.getZoom()){
+            setLayer(S.set.layer);toast('Google Maps cannot display this zoom. Zoom out and retry.');
+          }
+        });
+      }else googleMap.setMapTypeId(style);
+      if(base){base.remove();base=null;}
+      active=true;$('#frame').classList.add('usingGoogle');$('#tilemsg').hidden=true;
+      pressed('google');$('#googleButton').textContent='Google '+$('#googleStyle').selectedOptions[0].textContent;
+      syncGoogle();picker.close();
+    }catch{setLayer(S.set.layer);googleError();}
+  }
+  function updateLink(){
+    const {center,zoom}=camera();
+    const query=new URLSearchParams({api:'1',map_action:'map',center:center.lat.toFixed(6)+','+center.lng.toFixed(6),
+      zoom:String(Math.max(0,Math.min(21,zoom))),basemap:$('#googleStyle').value==='hybrid'?'satellite':$('#googleStyle').value});
+    $('#googleLink').href='https://www.google.com/maps/@?'+query;
+  }
+  $('#googleStyle').onchange=updateLink;
+  $('#googleButton').onclick=()=>{
+    updateLink();
+    if(/QtWebEngine/i.test(navigator.userAgent))$('#googleLink').target='_self';
+    $('#keyLabel').hidden=!!configured||!!window.google?.maps?.Map;
+    picker.showModal();
+  };
+  picker.onclose=()=>{field.value='';};
+  $('#googleCancel').onclick=()=>picker.close();
+  $('#googleForm').onsubmit=e=>{
+    e.preventDefault();
+    if(loading||broken)return;
+    const ticket=++epoch;
+    if(window.google?.maps?.Map)return showGoogle(ticket);
+    const key=configured||field.value.trim();
+    if(!key){$('#googleStatus').textContent='Enter a Maps JavaScript API key or open this view in Google Maps.';field.focus();return;}
+    field.value='';loading=true;$('#googleUse').disabled=true;
+    $('#googleStatus').textContent='Connecting to Google Maps…';
+    const script=document.createElement('script');
+    const timer=setTimeout(()=>{if(loading)googleError();},20000);
+    window.gm_authFailure=googleError;
+    window.gavMapReady=()=>{
+      clearTimeout(timer);loading=false;
+      if(broken)return;
+      $('#googleUse').disabled=false;$('#googleStatus').textContent='';
+      $('#keyLabel').hidden=true;showGoogle(ticket);
+    };
+    script.onerror=googleError;
+    script.src='https://maps.googleapis.com/maps/api/js?'+new URLSearchParams({key,callback:'gavMapReady',loading:'async',v:'quarterly'});
+    document.head.append(script);
+  };
   let base; function setLayer(id) {
+    stopGoogle();
     if(!own(LAYERS,id))id='sat';
     S.set.layer = id; const l = LAYERS[id]; if (base) base.remove();
     let good = 0, bad = 0; $('#tilemsg').hidden = true;
     base = L.tileLayer(l.url, { subdomains: l.sub || 'abc', maxNativeZoom: l.max, maxZoom: 21, attribution: l.html, crossOrigin: 'anonymous', className: l.dim ? 'dimtiles' : '' })
       .on('tileload', () => { good++; $('#tilemsg').hidden = true; }).on('tileerror', () => { if (++bad > 3 && !good) $('#tilemsg').hidden = false; }).addTo(map);
-    $$('.layers button').forEach(b => b.setAttribute('aria-pressed', b.dataset.layer === id)); save();
+    pressed(id);save();
   }
-  $$('.layers button').forEach(b => b.onclick = () => setLayer(b.dataset.layer));
+  $$('.layers button:not(#googleButton)').forEach(b => b.onclick = () => setLayer(b.dataset.layer));
   if (S.view) map.setView(S.view.slice(0, 2), S.view[2]); else map.setView([10.2, 76.6], 7);
   const shapes = L.featureGroup().addTo(map), marks = L.featureGroup().addTo(map); let pin;
   function fit(list) {
@@ -666,7 +754,7 @@ window.gavStartup=(async function () {
     q={...q,method:S.set.method,close:S.set.close,tol:S.set.tol,merge:S.set.merge};
     let worker;
     if(!local&&window.Worker){
-      try{worker=new Worker(new URL('js/worker.js?v=web-18',document.baseURI));}catch{}
+      try{worker=new Worker(new URL('js/worker.js?v=web-18.1',document.baseURI));}catch{}
     }
     if(!worker){
       $('#operation').textContent='Local processing · cancel between steps';
@@ -1119,6 +1207,7 @@ window.gavStartup=(async function () {
     let data, ext = id, type, note = '';
     if (id === 'pdf') { data = await Sheet.sketch(d()); type = 'application/pdf'; }
     else if (id === 'png') {
+      if(active)throw Error('Switch to OpenStreetMap, Esri Satellite or Terrain for PNG export. PDF sketches are available here.');
       toast('Making the map image\u2026'); const r = await Sheet.image(d(), LAYERS[S.set.layer]); data = r.blob; type = 'image/png';
       if (!r.tiles) note = ' without a map background, which could not be loaded';
       else if (r.partial) note = ', but some map tiles did not load, so the background has gaps';
@@ -1173,5 +1262,5 @@ window.gavStartup=(async function () {
      (d.mode!=='edit'||(S.tracks[d.index]&&Array.isArray(d.log)&&d.pts.length>=2))){
     penStart(d.mode,S.tracks[d.index]);pen.pts=d.pts;pen.log=d.log||[];penRender();toast('Recovered unfinished drawing');
   }else if(restored&&(S.tracks.length||S.points.length))toast('Recovered working map');
-  window.gavStarted='web-18';
+  window.gavStarted='web-18.1';
 })();

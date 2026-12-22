@@ -3,15 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>GPS Area Viewer · Web v18</title>
+<title>GPS Area Viewer · Web v18.1</title>
 <meta name="description" content="View GPS tracks and boundaries, measure land area and distance, and make maps for field use.">
+<meta name="google-maps-key" content="">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="theme-color" content="#ffffff">
-<link rel="manifest" href="manifest.webmanifest?v=web-18">
-<link rel="icon" href="icons/icon.svg?v=web-18" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icons/icon-180.png?v=web-18">
+<link rel="manifest" href="manifest.webmanifest?v=web-18.1">
+<link rel="icon" href="icons/icon.svg?v=web-18.1" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-180.png?v=web-18.1">
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
-<link rel="stylesheet" href="app.css?v=web-18">
+<link rel="stylesheet" href="app.css?v=web-18.1">
 <script>try{var t=localStorage.getItem('gav-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>
 </head>
 <body>
@@ -30,7 +31,7 @@
 <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9.500 6 6 6-6"/></symbol>
 </defs></svg>
 <header>
-  <div class="shelf"><h1><img width="30" height="30" alt="" src="icons/icon-180.png?v=web-18">GPS Area Viewer</h1>
+  <div class="shelf"><h1><img width="30" height="30" alt="" src="icons/icon-180.png?v=web-18.1">GPS Area Viewer</h1>
     <button id="manage" type="button" aria-haspopup="dialog">Projects</button></div>
   <div class="shelf info"><span id="mapName">Working map</span><span id="saveState" role="status"></span></div>
   <div class="hbar">
@@ -45,9 +46,10 @@
 </header>
 <main id="frame">
   <canvas id="neat" aria-hidden="true"></canvas>
+  <div id="googleBase" hidden></div>
   <div id="map" role="region" aria-label="Map"></div>
   <div class="layers" role="group" aria-label="Map style">
-    <button data-layer="sat">Satellite</button><button data-layer="osm">Streets</button><button data-layer="topo">Terrain</button>
+    <button data-layer="sat">Satellite</button><button data-layer="osm">OpenStreetMap</button><button data-layer="topo">Terrain</button><button data-layer="google" id="googleButton" aria-haspopup="dialog">Google Maps</button>
   </div>
   <p id="tilemsg" hidden>The map background isn&rsquo;t loading. Your tracks and measurements still work.</p>
   <div id="cutHint" hidden><span id="cutText"></span><button class="btn" id="stopCut">Cancel</button></div>
@@ -181,7 +183,22 @@
 <div id="live" class="sr" role="status" aria-live="polite"></div>
 <div id="toast"><span></span><button hidden>Undo</button></div>
 <div id="drop" hidden>Drop to import</div>
-<dialog id="projects" aria-labelledby="projectHeading">
+<dialog id="googlePicker" aria-labelledby="googleTitle">
+  <form id="googleForm">
+    <h2 id="googleTitle">Google Maps</h2>
+    <label class="stack">Map type<select id="googleStyle" class="text">
+      <option value="roadmap">Roadmap</option><option value="satellite">Satellite</option>
+      <option value="hybrid">Hybrid</option><option value="terrain">Terrain</option></select></label>
+    <a id="googleLink" class="btn wide" target="_blank" rel="noopener noreferrer">Open this view in Google Maps ↗</a>
+    <small>No key needed. Shares the map centre and zoom. Your tracks stay here.</small>
+    <h3>Use inside GPS Area Viewer</h3>
+    <label id="keyLabel" class="stack">Maps JavaScript API key<input id="googleKey" autocomplete="off" type="password" class="text" spellcheck="false" placeholder="Restricted browser key"></label>
+    <small>Google may charge the key owner. The key entered here lasts until reload. For PNG export, switch to another base map.</small>
+    <p id="googleStatus" role="status"></p>
+    <div class="duo"><button type="button" class="btn" id="googleCancel">Cancel</button><button class="main" id="googleUse">Use on map</button></div>
+  </form>
+</dialog>
+<dialog id="projects"  aria-labelledby="projectHeading">
   <div class="shelf"><h2 id="projectHeading">Projects</h2><button class="btn" id="closeProjects">Close</button></div>
   <p class="hint">The working map recovers automatically. Named copies stay here until you replace or delete them.</p>
   <label for="projectName">Project name</label>
@@ -198,7 +215,7 @@
 </dialog>
 <dialog id="dlg" aria-labelledby="dlgt">
   <h2 id="dlgt">GPS Area Viewer</h2>
-  <p>Web v18<br>Designed and developed by Mithun C Nair (MCR).</p>
+  <p>Web v18.1<br>Designed and developed by Mithun C Nair (MCR).</p>
   <p>Files are read on this device and are never uploaded. Map backgrounds are loaded from Esri, OpenStreetMap and OpenTopoMap, so they need a connection, and those providers can see roughly which area you are viewing.</p>
   <p>Your work is saved in this browser until you clear it. Clear All resets only the working map. Delete named copies separately. Clearing site data removes all local projects.</p>
   <p>Results depend on the GPS data and the calculation method. Verify them through the proper survey process before any official or legal use.</p>
@@ -209,8 +226,8 @@
 <script src="vendor/geographiclib.js"></script>
 <script src="vendor/jsts.js"></script>
 <script src="vendor/jszip.js"></script>
-<div id="boot" role="status" data-version="web-18" style="position:fixed;z-index:3000;top:12px;left:50%;transform:translateX(-50%);padding:12px 18px;background:#12392e;color:white;border-radius:8px;font:15px system-ui">Loading Web v18…</div>
-<script src="js/release.js?v=web-18" data-page="app"></script>
+<div id="boot" role="status" data-version="web-18.1" style="position:fixed;z-index:3000;top:12px;left:50%;transform:translateX(-50%);padding:12px 18px;background:#12392e;color:white;border-radius:8px;font:15px system-ui">Loading Web v18.1…</div>
+<script src="js/release.js?v=web-18.1" data-page="app"></script>
 <dialog id="profile"><form method="dialog"><button class="btn" style="float:right">Close</button></form>
 <h2>Elevation profile</h2><p id="profileName"></p><canvas width="1040" height="380" id="graph"></canvas><p id="stats"></p></dialog>
 </body>

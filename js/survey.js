@@ -1,4 +1,4 @@
-// web-18 • Local parcel analysis. Coordinates in application order [lat, lon].
+// web-18.1 • Local parcel analysis. Coordinates in application order [lat, lon].
 (function(root){
   'use strict';
   const G=root.Geo,fail=message=>{throw Error(message);};
@@ -84,5 +84,5 @@
     });
     return count>=2&&distance>0?{samples,distance,up,down,min,max,count}:null;
   }
-  root.Survey={release:'web-18',buffer,parcel,profile};
+  root.Survey={release:'web-18.1',buffer,parcel,profile};
 })(globalThis);
