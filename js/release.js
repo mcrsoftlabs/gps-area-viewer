@@ -1,8 +1,8 @@
-// web-18
+// web-18.3
 // Load one release in dependency order, including when opened directly from disk.
 (function(){
   'use strict';
-  const version='web-18';
+  const version='web-18.3';
   const root=new URL('../',document.currentScript.src);
   const tests=document.currentScript.dataset.page==='tests';
   const status=document.getElementById('boot');
