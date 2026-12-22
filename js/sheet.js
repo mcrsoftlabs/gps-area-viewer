@@ -41,12 +41,14 @@
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     const P = d.tracks.map(t => [t.pts, ...(t.holes || [])].map(r => r.map(pr))), W = d.points.map(w => pr(w.p));
     for (const r of P.flat().concat([W])) for (const [x, y] of r) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
-    const fitS = (w, h) => Math.max((x1 - x0) / (w - 58), (y1 - y0) / (h - 116)), land = d.orientation==='landscape'||(d.orientation!=='portrait'&&fitS(297,210)<fitS(210,297)*.95), pw = land ? 297 : 210, ph = land ? 210 : 297, u = 240 / 25.4; // px per mm
+    const [short,long]=d.paper==='A3'?[297,420]:[210,297];
+    const fitS = (w, h) => Math.max((x1 - x0) / (w - 58), (y1 - y0) / (h - 116)), land = d.orientation==='landscape'||(d.orientation!=='portrait'&&fitS(long,short)<fitS(short,long)*.95), pw = land ? long : short, ph = land ? short : long, u = 240 / 25.4; // px per mm
     const c = canvas(Math.round(pw * u), Math.round(ph * u)), g = c.getContext('2d');
     g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.scale(u, u);
     const f = { x: 18, y: 30, w: pw - 32, h: ph - 30 - 60 };
     // Round map scale, so a ruler works on the printed sheet
-    const need = Math.max((x1 - x0) / (f.w - 26), (y1 - y0) / (f.h - 26), 0.1) * 1000, S = nice(need, [1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 7.5, 10]), k = 1000 / S;
+    const need = Math.max((x1 - x0) / (f.w - 26), (y1 - y0) / (f.h - 26), 0.1) * 1000, S = Number(d.scale)||nice(need, [1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 7.5, 10]), k = 1000 / S;
+    if(!Number.isFinite(S)||S<need)throw Error('Map will not fit. Use best fit or a scale denominator of at least '+Math.ceil(need)+'.');
     const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, X = p => [f.x + f.w / 2 + (p[0] - cx) * k, f.y + f.h / 2 - (p[1] - cy) * k];
 
 
@@ -108,7 +110,7 @@
       if (show < rows.length) g.fillText(`and ${rows.length - show} more`, mid, yy);
     }
     const bar = nice(38 / k / 2.2, [1, 2, 5, 10]) , bw = bar * k;
-    g.font = `500 3px ${FONT}`; g.fillText(`Scale 1:${S.toLocaleString('en-IN')} on A4`, colR, y);
+    g.font = `500 3px ${FONT}`; g.fillText(`Scale 1:${S.toLocaleString('en-IN')} on ${d.paper||'A4'}`, colR, y);
     for (let i = 0; i < 2; i++) { g.lineWidth = 0.25; g.strokeRect(colR + i * bw / 2, y + 2.6, bw / 2, 1.8); if (!i) g.fillRect(colR, y + 2.6, bw / 2, 1.8); }
     g.fillText('0', colR, y + 8.2); g.fillText(bar >= 1000 ? `${bar / 1000} km` : `${bar} m`, colR + bw + 1.4, y + 4.4);
     let ly = y + 14;
@@ -129,7 +131,7 @@
     const cw = c.width, ch = c.height; let jpg;
     try { jpg = new Uint8Array(await (await blob(c, 'image/jpeg', 0.93)).arrayBuffer()); }
     finally { c.width = c.height = 0; } // hand the bitmap memory back at once; it matters on phones
-    return IO.toPDF(jpg, cw, ch, land, `Sketch Map: ${d.title}`);
+    return IO.toPDF(jpg, cw, ch, land, `Sketch Map: ${d.title}`, d.paper);
   }
 
 
@@ -174,5 +176,5 @@
     finally { c.width = c.height = 0; } // release the 1600x1200 bitmap straight after encoding
     return { blob: out, tiles: good > 0, partial: good > 0 && good < jobs.length };
   }
-  window.Sheet = { release:'web-17.3', sketch, image };
+  window.Sheet = { release:'web-18', sketch, image };
 })();

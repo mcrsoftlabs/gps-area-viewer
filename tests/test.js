@@ -1,14 +1,14 @@
 (async()=>{
-  if(window.gavReady!=='web-17.3'){
+  if(window.gavReady!=='web-18'){
     const notice=document.createElement('p');
     notice.style.cssText='position:fixed;inset:0;z-index:5000;padding:8%;background:white;color:#12392e';
-    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v17.3.';
+    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v18.';
     document.body.append(notice);
     if('serviceWorker' in navigator && location.protocol!=='file:')
       navigator.serviceWorker.register(new URL('../sw.js',document.currentScript.src).href,{updateViaCache:'none'}).catch(console.warn);
     return;
   }
-  window.gavStarted='web-17.3';
+  window.gavStarted='web-18';
   const tests=[],test=(name,run)=>tests.push({name,run});
   const check=v=>{if(!v) throw Error('Assertion failed');};
   const near=(v,w,t=.01)=>check(Math.abs(v-w)<t);
@@ -150,7 +150,7 @@
   }
   if(typeof Worker!=='undefined'&&location.protocol!=='file:'){
     const runWorker=q=>new Promise((ok,no)=>{
-      const w=new Worker('../js/worker.js?v=web-17.3');
+      const w=new Worker('../js/worker.js?v=web-18');
       const timeout=setTimeout(()=>finish(Error('Worker timeout')),15000);
       function finish(e,result){clearTimeout(timeout);w.terminate();if(e)no(e);else ok(result);}
       w.onerror=e=>finish(Error(e.message));
@@ -162,6 +162,12 @@
       const data=await runWorker({kind:'import',file});
       check(data.tracks[0].name==='A & B'&&data.measured[0].value.len>100000);
     });
+    test('Worker GPX height',async()=>{
+      const file=new File(['<gpx><trk><trkseg><trkpt lat="8" lon="77"><ele>15</ele></trkpt><trkpt lat="8.01" lon="77"><ele>13</ele></trkpt></trkseg></trk></gpx>'],'height.gpx');
+      const data=await runWorker({kind:'import',file});check(Survey.profile(data.tracks[0]).down===2);
+    });
+    test('Worker target area',async()=>near(area18((await runWorker({kind:'survey',op:'target',a:square,value:100000,side:'west'}))[0]),100000,.011));
+    test('Worker buffer',async()=>check((await runWorker({kind:'survey',op:'buffer',a:square,value:50})).length===1));
     test('Worker Excel import',async()=>{
       const raw=await Table.xlsx(Table.rows([],[{name:'പേപ്പാറ',p:r[0]}]));
       const data=await runWorker({kind:'import',file:new File([raw],'demo.xlsx')});
@@ -260,6 +266,43 @@
     const pts=Array.from({length:2695},(_,i)=>pixel173((i-1200)*100,0));
     const hit=Geo.segmentHit(pts,false,pixel173(50,6),18);
     check(hit.j===1200&&hit.k===1201&&hit.vertex===null);
+  });
+  const square=poly(box(77,8,.01,.01)),area18=x=>Geo.measureTrack(x,true,'geodesic').area;
+  for(const side of ['west','east','north','south'])test('Target from '+side,()=>{
+    const [a,b]=Survey.parcel(square,200000,side);
+    near(area18(a),200000,.011);near(area18(a)+area18(b),area18(square),.1);
+    const x=Geo.bounds([a.pts]),y=Geo.bounds([b.pts]);
+    check(({west:x.e===y.w,east:x.w===y.e,south:x.n===y.s,north:x.s===y.n})[side]);
+  });
+  test('Parcel with enclave',()=>{
+    const p=poly(square.pts,[box(77.004,8.004,.002,.002)]);
+    const [a,b]=Survey.parcel(p,area18(p)/2,'west');near(area18(a),area18(b),.1);
+  });
+  test('Impossible target rejected',()=>rejects(()=>Survey.parcel(square,area18(square),'west')));
+  test('Point buffer radius',()=>{for(const p of Survey.buffer({p:[8,77]},100)[0].pts)near(Geo.dist([8,77],p),100);});
+  test('Line buffer',()=>check(area18(Survey.buffer({pts:square.pts.slice(0,2)},10)[0])>21000));
+  test('Outward buffer',()=>check(area18(Survey.buffer(square,50)[0])>area18(square)));
+  test('Inward buffer',()=>check(area18(Survey.buffer(square,-50)[0])<area18(square)));
+  test('Vanishing buffer',()=>rejects(()=>Survey.buffer(square,-2000)));
+  test('Negative point radius',()=>rejects(()=>Survey.buffer({p:[8,77]},-5)));
+  test('No invented elevation',()=>check(Survey.profile(square)===null));
+  test('Elevation gaps',()=>{const p=Survey.profile({...square,elevations:[12,10,null,50]});check(p.up===0&&p.down===2&&p.count===3);});
+  test('KML altitude',async()=>{
+    const doc='<kml><Placemark><LineString><coordinates>77,8,42 77,8.01,51</coordinates></LineString></Placemark></kml>';
+    const data=await IO.read('line.kml',new TextEncoder().encode(doc).buffer,false,0);
+    check(Survey.profile(data.tracks[0]).up===9);
+  });
+  const paper18={title:'Survey',tracks:[t],points:[],area:'121 ha',perim:'4 km',method:'WGS84',date:'Test',paper:'A3',orientation:'landscape'};
+  test('A3 fixed scale sheet',async()=>check(new TextDecoder().decode(await Sheet.sketch({...paper18,scale:25000})).includes('1190.55 841.89')));
+  test('Reject cropped scale',()=>rejects(()=>Sheet.sketch({...paper18,scale:10})));
+  test('KML height round trip with gap',async()=>{
+    const line={name:'Ridge',closed:false,pts:square.pts,elevations:[0,-2,null,10]};
+    const out=await IO.read('demo.kml',new TextEncoder().encode(IO.toKML('Height',[line],[])).buffer,false,0);
+    check(JSON.stringify(out.tracks[0].elevations)===JSON.stringify(line.elevations));
+  });
+  test('KML export without artificial heights',async()=>{
+    const out=await IO.read('demo.kml',new TextEncoder().encode(IO.toKML('Outline',[square],[])).buffer,false,0);
+    check(!out.tracks[0].elevations);
   });
   const lines=[];let failed=0;
   for(const {name,run} of tests)try{await run();lines.push('PASS  '+name);}catch(e){failed++;lines.push('FAIL  '+name+'  '+e.message);}

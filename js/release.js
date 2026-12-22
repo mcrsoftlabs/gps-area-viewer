@@ -1,8 +1,8 @@
-// web-17.3
+// web-18
 // Load one release in dependency order, including when opened directly from disk.
 (function(){
   'use strict';
-  const version='web-17.3';
+  const version='web-18';
   const root=new URL('../',document.currentScript.src);
   const tests=document.currentScript.dataset.page==='tests';
   const status=document.getElementById('boot');
@@ -33,13 +33,13 @@
   }
   (async()=>{
     if(status.dataset.version!==version) throw Error('Page version mismatch');
-    for(const [name,key] of [['geo','Geo'],['layers','Layers'],['table','Table'],['io','IO'],['work','Work'],['sheet','Sheet']]){
+    for(const [name,key] of [['geo','Geo'],['survey','Survey'],['layers','Layers'],['table','Table'],['io','IO'],['work','Work'],['sheet','Sheet']]){
       await load('js/'+name+'.js');
       if(window[key]?.release!==version) throw Error('Wrong version of '+name+'.js');
     }
     if(typeof Geo.validatePolygon!=='function'||typeof Geo.coverage!=='function'||typeof Geo.coordOK!=='function')
       throw Error('Incomplete geometry library');
-    if(!window.JSZip || (!tests && !window.L)) throw Error('Missing vendor library');
+    if(!window.jsts?.io?.GeoJSONReader || !window.JSZip || (!tests && !window.L)) throw Error('Missing vendor library');
     window.gavReady=version;
     await load(tests?'tests/test.js':'js/app.js');
     if(!tests) await window.gavStartup;

@@ -1,10 +1,19 @@
-# GPS Area Viewer · Web v17.3
+# GPS Area Viewer · Web v18
 
 Designed and developed by Mithun C Nair (MCR).
 
-Download a JSON backup of important work before upgrading. Close older tabs. Extract the patch over the Web v17.2 folder containing index.html, preserving subfolders. Keep existing vendor files. Serve the folder with VS Code Live Server or Python's HTTP server. Use HTTPS for the installed PWA at /gps-area-viewer/. After the new service worker activates, reload and check About for Web v17.3.
+Download a JSON backup of important work before upgrading. Close older tabs. Extract the patch over the Web v17.3 folder containing index.html, preserving subfolders. Keep existing vendor files. Serve the folder with VS Code Live Server or Python's HTTP server. Use HTTPS for the installed PWA at /gps-area-viewer/. After the new service worker activates, reload and check About for Web v18.
 
-## Web v17.3 field guide
+## Web v18 field guide
+
+- Tracks → Layers searches by name, type and source. Source groups switch a file's layers on or off. Filters only narrow the list. Select matches to replace the current checked set, or expand one row and choose Select only.
+- Tracks → Layer tools → Split by target area uses the active measurement method. Select one actual polygon, set the target unit and choose a side. A straight latitude or longitude cut may give multiple pieces. Sum the Target pieces. Check the result against the original before field use. Straight cuts in geographic coordinates can introduce small measurement differences, particularly over long distances.
+- Buffer zone uses local WGS84 azimuthal equidistant coordinates with rounded corners. Positive metres expand a polygon or surround a track. Negative metres shrink a polygon. For a point, expand its Points row. Limit 50 km buffer, with layer vertices within 100 km of the centre. Results are approximate and intended for local work. Original layers stay available.
+- Expand an imported track to view Elevation profile. GPX elevations, KML third coordinates and Garmin track heights are used where present. Heights are in metres and may include placeholders supplied by the device. No terrain lookup or smoothing. Gaps break the graph. Editing vertices removes the profile on the edited layer. Preserve a JSON copy before edits.
+- Coordinate grid follows the map border ticks. In PDF layout, leave scale blank for automatic fit or enter a denominator (5000 for 1 to 5000). Print the resulting PDF at actual size on matching paper.
+- Continuous GPS recording is removed. The location control requests a single position. Previously saved paths remain ordinary tracks.
+- JSTS 1.6.2 is included under the Eclipse Distribution License in vendor/jsts-LICENSE.txt.
+
 
 In Edit vertices, double-click or double-tap the same line segment within 400 ms to insert one vertex. Only the part you tap needs to be visible. The editor checks the original edges even when endpoint markers are hidden. At a hidden endpoint it reveals the existing vertex to avoid duplicates. Single-click a vertex to select it, drag to move it and double-click to remove it. On a touch screen select the vertex before dragging. New drawings still use single taps.
 
@@ -18,15 +27,14 @@ Select only the intended open path and press Join selected tracks. If the first 
 - Select one closed polygon for Split polygon. Tap two distinct map positions to define an infinite straight line. The line can create several pieces. For Union, Intersection or Difference select exactly two closed polygons. Difference subtracts the second checked polygon from the first in list order. The app switches off originals and selects the result. An empty result leaves the map unchanged. Undo restores the previous selection.
 - These tools use straight lines in local latitude and longitude and validate their output. Use small, local survey layers away from the date line and poles. Degenerate intersections or very complex layers can fail. Overlay limits the product of input edge counts to 12 million. Verify field boundaries in an independent GIS before official use.
 - Drag the grip beside a layer, or expand its name and use Up and Down. The top row draws last. Expand to set line colour, width and pattern. Map labels show measurements in the current units. Styles persist in project snapshots and apply to PDF and PNG linework.
-- Live GPS requires location permission on HTTPS or localhost. Keep the page in the foreground and the screen awake. Samples with reported uncertainty over 50 m and movements under 3 m are skipped. Stop GPS pauses collection and leaves the drawing available for editing. Finish saves a track with at least two fixes. Cancel discards it. No background recording or automatic restart after reload. A saved draft can include unfinished GPS points.
 - Import UTF-8 CSV or an unencrypted Excel .xlsx workbook. Use the first worksheet with Name, Latitude and Longitude headers and WGS84 decimal degrees. Names are optional. Extra columns Type (Point, Track or Polygon), Group and Ring allow grouped shapes. Ring 0 is the exterior. Positive rings are holes. Keep vertices in row order. Export Excel or CSV to obtain a template. Use JSON backups for settings, styles and source metadata. Legacy .xls is unsupported. Excel worksheet XML and shared strings together must fit 32 MiB.
-- Export → PDF layout controls portrait, landscape or best fit, a survey note, author and optional measurements. The A4 PDF includes a scale bar, grid, north arrow and a compact legend with two style samples. Noto Sans Malayalam is bundled for map labels and headings. The interface remains in English.
+- Export → PDF layout controls portrait, landscape or best fit, a survey note, author and optional measurements. The A4 or A3 PDF includes a scale bar, grid, north arrow and a compact legend with two style samples. Noto Sans Malayalam is bundled for map labels and headings. The interface remains in English.
 
 ## Projects and recovery
 
 - Projects → Save copy creates a named local snapshot. Open restores a copy into the working map. Replace updates the named copy. New map starts a fresh workspace. Opening or starting a map resets undo history. Clear All clears the working map only.
 - IndexedDB autosaves the working map separately, including an unfinished drawing or vertex edit. Wait for Saved locally before closing. Reopen in the same browser profile and origin. Clearing site data, private browsing or storage eviction can remove this data. Projects do not sync across devices.
-- When upgrading on the same site, v17 imports the previous localStorage draft. It removes the old entry only after a successful IndexedDB transaction and only if it is unchanged. Stale writes from another tab are rejected. On storage errors, download a backup before reloading. When IndexedDB is unavailable the fallback only supports a single local draft.
+- When upgrading on the same site, the app imports the previous localStorage draft. It removes the old entry only after a successful IndexedDB transaction and only if it is unchanged. Stale writes from another tab are rejected. On storage errors, download a backup before reloading. When IndexedDB is unavailable the fallback only supports a single local draft.
 - Download backup writes the existing web-15 JSON interchange format with completed tracks and points, including hidden tracks. Import a JSON backup to restore geometry and title. Finish drawings before making portable backups.
 - Ctrl+Z undoes changes. Ctrl+Y or Ctrl+Shift+Z redoes them. During drawing or vertex editing the shortcuts operate on that edit. Map data history retains up to 30 actions per session.
 - Track and waypoint lists show the original filename for new imports. Older records may lack extensions or provenance. Lists show 100 rows at a time. For more than 250 points, labels appear on interaction to reduce map clutter.
@@ -45,4 +53,4 @@ Select only the intended open path and press Join selected tracks. If the first 
 
 ## Checking the release
 
-Serve tests/index.html over HTTP(S) with IndexedDB and Workers enabled for all 118 checks to run the regression suite with synthetic data. It uses the bundled libraries and does not access saved projects. Verify live tiles, touch editing, downloads, offline reopening and a real Garmin file on the intended devices before distribution.
+Serve tests/index.html over HTTP(S) with IndexedDB and Workers enabled for all 140 checks to run the regression suite with synthetic data. It uses the bundled libraries and does not access saved projects. Verify live tiles, touch editing, downloads, offline reopening and a real Garmin file on the intended devices before distribution.

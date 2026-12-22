@@ -216,7 +216,6 @@ h1 img{border-radius:7px}
 .fieldbar{display:flex;align-items:center;justify-content:space-between;gap:6px}
 .fieldbar label{font-size:14px;display:flex;align-items:center;min-height:44px;gap:6px}
 .fieldbar input,.lab input[type=checkbox]{width:18px;height:18px;accent-color:var(--key)}
-#recordGPS{color:var(--key);font-size:14px}
 details.lab{padding:0 14px;display:block;border:1px solid var(--line);border-radius:12px}
 .lab>summary{font-weight:650;cursor:pointer;padding:12px 0}
 .lab[open]>*:not(summary){display:block;margin-bottom:12px}
@@ -230,7 +229,6 @@ details.lab{padding:0 14px;display:block;border:1px solid var(--line);border-rad
 .layerEdit input{border:1px solid var(--line);background:var(--bg);border-radius:8px}
 #cutHint{position:absolute;z-index:560;bottom:36px;inset-inline:6%;margin:auto;max-width:420px;display:flex;gap:10px;align-items:center;padding:12px;background:var(--bg);border-radius:14px;box-shadow:0 4px 16px #0003}
 #cutText{flex:1}
-#pauseGPS{color:var(--key)}
 @media(max-width:820px){
  .nm{grid-template-columns:minmax(0,1fr) 18px;gap:2px 6px}
  .nm em{grid-row:2;grid-column:1/-1;color:var(--key)}
@@ -248,3 +246,21 @@ details.lab{padding:0 14px;display:block;border:1px solid var(--line);border-rad
 }
 /* Keep editing controls reachable while status messages are displayed. */
 body:has(#map.drawing) #toast{top:calc(96px + env(safe-area-inset-top));bottom:auto}
+#neat{pointer-events:none;z-index:405}
+#map{isolation:isolate}
+#manager{padding:12px;background:var(--soft);border-radius:14px;margin:10px 0}
+#manager small{font-size:13px;color:var(--dim)}
+.duo{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px;margin:8px 0}
+.duo>*{min-width:0;width:100%;font-size:14px;padding-inline:6px;overflow-wrap:anywhere}
+#sourceFilter{width:100%}
+#profile{width:min(94vw,760px);overflow-wrap:anywhere;background:var(--bg);color:inherit;border:0;border-radius:16px}
+#graph{width:100%;height:auto;border-radius:10px}
+#profile::backdrop{background:#102e35aa}
+@media(min-width:800px){header .hbar{gap:2px}header .btn,header .main{padding-inline:11px}}
+@media(max-width:540px){.duo .btn{min-height:44px}.fieldbar label{font-size:13px}#manager{padding:9px}}
+
+#groups{margin:10px 0;font-size:14px}
+#groups summary{cursor:pointer;font-weight:600}
+#sources{max-height:185px;overflow:auto}
+#sources label{display:flex;align-items:center;gap:8px;min-height:44px;overflow-wrap:anywhere}
+#sources input{accent-color:var(--key);flex:none;width:18px;height:18px}

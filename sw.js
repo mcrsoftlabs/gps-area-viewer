@@ -1,10 +1,10 @@
 // The project format remains web-15. Only release assets change here.
-const VERSION = 'web-17.3';
+const VERSION = 'web-18';
 const SCOPE = self.registration.scope;
 const CACHE = 'gpsarea-' + VERSION + '-' + new URL(SCOPE).pathname;
 const pages = ['./','tests/index.html'];
-const sources = ['app.css','js/worker.js','js/layers.js','js/table.js','js/release.js','js/geo.js','js/io.js','js/work.js','js/sheet.js','js/app.js','tests/test.js'];
-const assets = ['vendor/NotoSansMalayalam-Regular.ttf','vendor/NotoSansMalayalam-Bold.ttf','vendor/sax.js','icons/icon-180.png','manifest.webmanifest','vendor/leaflet/leaflet.js','vendor/leaflet/leaflet.css','vendor/geographiclib.js','vendor/jszip.js','vendor/archivo.woff2','icons/icon.svg','icons/icon-192.png','icons/icon-512.png'];
+const sources = ['app.css','js/survey.js','js/worker.js','js/layers.js','js/table.js','js/release.js','js/geo.js','js/io.js','js/work.js','js/sheet.js','js/app.js','tests/test.js'];
+const assets = ['vendor/NotoSansMalayalam-Regular.ttf','vendor/NotoSansMalayalam-Bold.ttf','vendor/jsts.js','vendor/sax.js','icons/icon-180.png','manifest.webmanifest','vendor/leaflet/leaflet.js','vendor/leaflet/leaflet.css','vendor/geographiclib.js','vendor/jszip.js','vendor/archivo.woff2','icons/icon.svg','icons/icon-192.png','icons/icon-512.png'];
 const path = name => new URL(name,SCOPE).href;
 const versioned = name => path(name)+'?v='+VERSION;
 const keys = new Set([...pages.map(path),...assets.map(path),...sources.map(versioned)]);

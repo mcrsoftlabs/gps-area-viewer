@@ -1,9 +1,9 @@
 window.gavStartup=(async function () {
   'use strict';
-  if(window.gavReady!=='web-17.3'){
+  if(window.gavReady!=='web-18'){
     const notice=document.createElement('p');
     notice.style.cssText='position:fixed;inset:0;z-index:5000;padding:8%;background:white;color:#12392e';
-    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v17.3.';
+    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v18.';
     document.body.append(notice);
     if('serviceWorker' in navigator && location.protocol!=='file:')
       navigator.serviceWorker.register(new URL('../sw.js',document.currentScript.src).href,{updateViaCache:'none'}).catch(console.warn);
@@ -15,7 +15,7 @@ window.gavStartup=(async function () {
   const small = matchMedia('(max-width:820px) and (min-height:481px),(max-width:559px)');
   const local = location.protocol === 'file:';
   /* ---------- State ---------- */
-  const S = { tracks: [], points: [], title: '', view: null, set: { method: 'geodesic', ua: 'ha', ud: 'km', tol: 20, validate: true, merge: false, close: false, names: true, labels:false, layer: 'sat', tab: 'tracks' } };
+  const S = { tracks: [], points: [], title: '', view: null, set: { method: 'geodesic', ua: 'ha', ud: 'km', tol: 20, validate: true, merge: false, close: false, names: true, labels:false,grid:false, layer: 'sat', tab: 'tracks' } };
   const timeline=Work.history(),past=timeline.past; let seq = 1, openRow = null, saveFailed = false;
   // pen: the drawing or vertex edit in progress (autosaved). picked: ids of ticked points, in tick order (never saved).
   let pen = null; const picked = new Set();
@@ -30,7 +30,7 @@ window.gavStartup=(async function () {
     if (own(G.AREA, s.ua)) set.ua = s.ua;
     if (own(G.DIST, s.ud)) set.ud = s.ud;
     if (Number.isFinite(s.tol) && s.tol > 0 && s.tol <= 5000) set.tol = s.tol;
-    for (const k of ['merge', 'close', 'names', 'labels']) if (typeof s[k] === 'boolean') set[k] = s[k];
+    for (const k of ['merge', 'close', 'names', 'labels', 'grid']) if (typeof s[k] === 'boolean') set[k] = s[k];
     if(o.version!=='web-15') set.merge=false;
     if (typeof s.layer === 'string') set.layer = s.layer; // checked against LAYERS below
     if (typeof s.tab === 'string') set.tab = s.tab;       // checked against TABS below
@@ -80,7 +80,7 @@ window.gavStartup=(async function () {
   function writeView(){try{if(S.view)localStorage.setItem('gav-view',JSON.stringify(S.view));}catch{}}
   function snapshot(){
     const drawing=pen && (pen.mode==='edit'?pen.log.length:pen.pts.length)?
-      {mode:pen.mode,gps:!!pen.gps,index:S.tracks.indexOf(pen.original),pts:pen.pts.slice(),log:pen.log.slice()}:null;
+      {mode:pen.mode,index:S.tracks.indexOf(pen.original),pts:pen.pts.slice(),log:pen.log.slice()}:null;
     return {...S,set:{...S.set},version:'web-15',drawing};
   }
   async function saveNow(){
@@ -105,7 +105,7 @@ window.gavStartup=(async function () {
   }
   $('#backup').onclick=()=>{
     const file=new Blob([Work.encode(S)],{type:'application/json'});
-    const a=el('a',{href:URL.createObjectURL(file),download:'GPS-Area-Viewer.web17.json'});
+    const a=el('a',{href:URL.createObjectURL(file),download:'GPS-Area-Viewer.web18.json'});
     document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
   };
   $('#projectSave').onclick=$('#backup').onclick;
@@ -226,7 +226,7 @@ window.gavStartup=(async function () {
       if (!t.on || (pen && pen.id === t.id)) continue;
       // While drawing or editing, a tap on an existing shape only places or removes a point.
       const style=lineStyle(t);
-      const pick = () => { if (pen||cutting) return; trackLimit=Math.max(trackLimit,S.tracks.indexOf(t)+1);openRow = t.id; tab('tracks', true); renderTracks(); const r = $(`[data-id="${t.id}"]`); if (r) r.scrollIntoView({ block: 'nearest' }); };
+      const pick = () => { if (pen||cutting) return; resetFilters();trackLimit=Math.max(trackLimit,S.tracks.indexOf(t)+1);openRow = t.id; tab('tracks', true); renderTracks(); const r = $(`[data-id="${t.id}"]`); if (r) r.scrollIntoView({ block: 'nearest' }); };
       if (shut(t)) L.polygon([t.pts, ...t.holes], { stroke: false, fillColor: style.color, fillOpacity: .2 }).on('click', pick).addTo(shapes);
       const lines = t.closed ? [t.pts, ...t.holes].map(r => r.concat([r[0]])) : [t.pts];
       L.polyline(lines, { color: t.closed ? '#fff' : '#26180a', weight: style.weight+3,dashArray:style.dashArray, opacity: .9 }).on('click', pick).addTo(shapes);
@@ -269,7 +269,11 @@ window.gavStartup=(async function () {
       for (let i = Math.floor(Math.min(from, to) * 3600 / half); i * half / 3600 < Math.max(from, to); i++) {
         const q = i * half / 3600, a = Math.max(0, Math.min(px, pos(q))), e = Math.max(0, Math.min(px, pos(q + half / 3600)));
         if (i % 2 === 0) { if (lat) { g.fillRect(l - bar - 1, t + Math.min(a, e), bar, Math.abs(e - a)); g.fillRect(l + s.x + 1, t + Math.min(a, e), bar, Math.abs(e - a)); } else { g.fillRect(l + a, t - bar - 1, e - a, bar); g.fillRect(l + a, t + s.y + 1, e - a, bar); }
-          const at = pos(q); if (at > 36 && at < px - 36) { if (!lat) g.fillText(text(q, false, st), l + at, t - 9); else if (l > 15) { g.save(); g.translate(l - 9, t + at); g.rotate(-Math.PI / 2); g.fillText(text(q, true, st), 0, 0); g.restore(); } } }
+          const at = pos(q);
+          if(S.set.grid&&at>0&&at<px){
+            g.save();g.beginPath();g.moveTo(l+(lat?0:at),t+(lat?at:0));g.lineTo(l+(lat?s.x:at),t+(lat?at:s.y));
+            g.strokeStyle='rgba(255,255,255,.65)';g.lineWidth=2;g.stroke();g.strokeStyle='#143d4b';g.lineWidth=.8;g.setLineDash([4,4]);g.stroke();g.restore();
+          } if (at > 36 && at < px - 36) { if (!lat) g.fillText(text(q, false, st), l + at, t - 9); else if (l > 15) { g.save(); g.translate(l - 9, t + at); g.rotate(-Math.PI / 2); g.fillText(text(q, true, st), 0, 0); g.restore(); } } }
       }
     };
     run(A.lng, Z.lng, s.x, false, q => map.latLngToContainerPoint([A.lat, q]).x);
@@ -282,7 +286,7 @@ window.gavStartup=(async function () {
   matchMedia('(prefers-color-scheme:dark)').addEventListener('change', () => setTheme());
   if (document.fonts) document.fonts.ready.then(neatSoon);
   // The first checked layer in list order is the base for Difference.
-  let cutting=null,watch=null;
+  let cutting=null;
   const lineStyle=t=>({
     color:/^#[0-9a-f]{6}$/i.test(t.color)?t.color:(t.closed?'#d6006a':'#ffd400'),
     weight:[2,4,6,8].includes(t.width)?t.width:4,
@@ -309,6 +313,9 @@ window.gavStartup=(async function () {
       if(id){e.preventDefault();reorder(id,S.tracks.findIndex(x=>x.id===t.id));}
     };
     if(!open)return;
+    r.append(el('div',{className:'duo'},
+      el('button',{className:'btn',textContent:'Select only',onclick:()=>isolate([t])}),
+      el('button',{className:'btn',textContent:'Elevation profile',onclick:()=>plot(t)})));
     const change=patch=>{
       if(pen||cutting)return toast('Finish editing first.');
       snap();S.tracks=S.tracks.map(x=>x.id===t.id?{...x,...patch}:x);render();
@@ -330,11 +337,11 @@ window.gavStartup=(async function () {
     if(!parts.length)return toast('The result has no area. Original layers unchanged.');
     if(inputs.some(t=>!S.tracks.includes(t)))return toast('Selection changed. Please try again.');
     const src=[...new Set(inputs.map(t=>t.src).filter(Boolean))].join(' · ');
-    const result=parts.map((part,i)=>({...part,src,on:true,id:seq++,held:null,color:'#008a78',name:name+(parts.length>1?' '+(i+1):'')}));
+    const result=parts.map((part,i)=>({...part,src,on:true,id:seq++,held:null,color:part.group==='Remainder'?'#bf5976':'#008a78',name:(part.group?part.group+' · ':'')+name+(parts.length>1?' '+(i+1):'')}));
     G.assertValid(result);
     snap();S.tracks=result.concat(S.tracks.map(t=>inputs.includes(t)?{...t,on:false}:t));
-    openRow=null;render();fit(result.map(t=>t.pts));body.scrollTop=0;
-    toast('Created '+plural(result.length,'layer')+'. Originals switched off.',true);
+    resetFilters();openRow=null;render();fit(result.map(t=>t.pts));body.scrollTop=0;
+    toast('Created '+plural(result.length,'layer')+(inputs.length?'. Originals switched off.':'. Original point retained.'),true);
   }
   function cancelCut(){
     cutting=null;$('#cutHint').hidden=true;sketch.clearLayers();
@@ -359,8 +366,11 @@ window.gavStartup=(async function () {
   $('#stopCut').onclick=cancelCut;
   $('#operationType').onchange=()=>{
     const op=$('#operationType').value;
+    $('#targetRow').hidden=op!=='target';$('#bufferRow').hidden=op!=='buffer';
     $('#vertexRow').hidden=op!=='divide';
     $('#opTip').textContent={
+      target:'Check one polygon. The cut starts from the chosen side. A target can have several pieces.',
+      buffer:'Check one track or polygon. Negative metres shrink a polygon. For a point, expand it in Points.',
       divide:'Select one open track. The split vertex belongs to both pieces.',
       merge:'Select two open tracks with one matching pair of ends within gap tolerance.',
       split:'Select one polygon, then tap two points to define a straight cutting line.',
@@ -372,9 +382,10 @@ window.gavStartup=(async function () {
   $('#operate').onclick=()=>{
     if(pen||task||cutting)return toast('Finish the current operation first.');
     const op=$('#operationType').value,selected=S.tracks.filter(t=>t.on),[a,b]=selected;
-    const n=['divide','split'].includes(op)?1:2;
+    const n=['divide','split','target','buffer'].includes(op)?1:2;
     if(selected.length!==n)return toast('Check exactly '+plural(n,'layer')+'.');
     try{
+      if(op==='target'||op==='buffer')return survey(op,a);
       if(op==='divide')return publish([a],Layers.divide(a,Number($('#vertex').value)-1),'Split · '+a.name);
       if(op==='merge')return publish([a,b],[Layers.merge(a,b,S.set.tol)],a.name+' + '+b.name);
       if(!a.closed||b&&!b.closed)return toast('Choose closed polygons.');
@@ -385,37 +396,6 @@ window.gavStartup=(async function () {
       overlay(op,a,b);
     }catch(e){toast(e.message);}
   };
-  function stopGPS(){
-    if(watch!==null)navigator.geolocation.clearWatch(watch);
-    watch=null;$('#pauseGPS').hidden=true;
-    if(pen)penBar();
-  }
-  $('#pauseGPS').onclick=stopGPS;
-  $('#recordGPS').onclick=()=>{
-    if(pen||task||cutting)return toast('Finish editing first.');
-    if(!window.isSecureContext||!navigator.geolocation)return toast('Live GPS requires HTTPS or localhost and location access.');
-    penStart('track');pen.gps=true;
-    const session=pen;
-    const fail=e=>{
-      if(pen!==session||watch===null)return;
-      stopGPS();if(!pen.pts.length)penStop();toast(e.message||'Location unavailable');
-    };
-    $('#pauseGPS').hidden=false;
-    try{
-      watch=navigator.geolocation.watchPosition(({coords:c})=>{
-        if(pen!==session||watch===null)return;
-        session.accuracy=Math.round(c.accuracy);
-        const p=[c.latitude,c.longitude],last=session.pts.at(-1);
-        if(!G.coordOK(p)||c.accuracy>50||last&&G.dist(last,p)<3){penBar();return;}
-        session.future.length=0;session.pts.push(p);
-        if(!last)map.setView(p,17);else map.panTo(p,{animate:false});
-        penRender();
-      },fail,{enableHighAccuracy:true,maximumAge:0,timeout:30000});
-      penBar();
-    }catch(e){stopGPS();penStop();toast(e.message);}
-  };
-  addEventListener('pagehide',stopGPS);
-
   /* ---------- Rendering ---------- */
   function renderRead() {
     const t = totals(), line = !t.b.length && t.o.length, a = fmt(t.area, G.AREA[S.set.ua]);
@@ -455,6 +435,9 @@ window.gavStartup=(async function () {
         kind === 'tracks' ? el('button', { className: 'btn', textContent: 'Edit vertices', onclick: () => penStart('edit', o) }) : null,
         el('button', { className: 'btn danger', textContent: 'Remove', onclick: () => { snap(); S[kind] = S[kind].filter(x => x.id !== o.id); render(); toast(`Removed ${o.name}`, true); } }))));
     }
+    if(open&&kind==='points')r.append(el('button',{className:'btn wide',textContent:'Buffer around point',onclick:()=>{
+      const raw=prompt('Radius in metres','50');if(raw!==null)survey('buffer',o,Number(raw));
+    }}));
     if(kind==='tracks')layerControls(r,o,open);
     return r;
   }
@@ -462,17 +445,102 @@ window.gavStartup=(async function () {
   function more(box,total,limit,load){
     if(total>limit)box.append(el('button',{className:'btn',textContent:'Show more · '+limit+' of '+total,onclick:load}));
   }
+  async function survey(op,a,radius){
+    if(task||pen||cutting)return toast('Finish the active operation first.');
+    const buffer=op==='buffer',side=$('#side').value;
+    const value=buffer?(radius??Number($('#radius').value)):Number($('#targetArea').value)*G.AREA[$('#targetUnit').value][2];
+    const signal=begin(buffer?'Building buffer':'Measuring parcels');bar.removeAttribute('value');
+    try{
+      const parts=await execute({kind:'survey',op,a,value,side},signal,()=>{});
+      if(!signal.aborted){
+        publish(a.p?[]:[a],parts,(buffer?'Buffer '+value+' m · ':side+' · ')+a.name);
+        if(a.p)tab('tracks',true);
+      }
+    }catch(e){toast(signal.aborted?'Cancelled':e.message);}
+    finally{finish();}
+  }
+  function plot(t){
+    const data=Survey.profile(t);
+    if(!data)return toast('At least two recorded elevations are required. Import a track with heights.');
+    const {samples,distance,min,max,up,down,count}=data;
+    $('#profileName').textContent=t.name;
+    $('#stats').textContent='Range '+min.toFixed(1)+' – '+max.toFixed(1)+' m · Ascent '+up.toFixed(1)+' m · Descent '+down.toFixed(1)+' m · '+count+'/'+samples.length+' heights';
+    const ctx=$('#graph').getContext('2d');
+    ctx.fillStyle='#f3f9f6';ctx.fillRect(0,0,1040,380);
+    ctx.font='24px sans-serif';ctx.fillStyle='#143d34';ctx.strokeStyle='#b5cdc4';
+    for(let i=0;i<=4;i++){
+      const y=40+i*70;
+      ctx.fillText((max-(max-min)*i/4).toFixed(1),6,y+8);
+      ctx.beginPath();ctx.moveTo(135,y);ctx.lineTo(999,y);ctx.stroke();
+      if(max===min)break;
+    }
+    ctx.fillText('0 m',130,361);ctx.textAlign='right';ctx.fillText(fd(distance),999,361);ctx.textAlign='left';
+    ctx.beginPath();ctx.strokeStyle=ctx.fillStyle='#007362';ctx.lineWidth=4;
+    let connected=false;
+    for(const [d,h] of samples){
+      if(h===null){connected=false;continue;}
+      const x=135+864*d/distance,y=40+280*(max-h)/(max-min||1);
+      if(connected)ctx.lineTo(x,y);else ctx.moveTo(x,y);
+      ctx.fillRect(x-2,y-2,4,4);connected=true;
+    }
+    ctx.stroke();$('#profile').showModal();
+  }
+  const sourceName=t=>t.src||'Drawn layers';
+  function resetFilters(){
+    for(const id of ['geometry','findLayer','sourceFilter'])$('#'+id).value='';
+  }
+  function isolate(list){
+    if(!list.length||pen||cutting||task)return;
+    const ids=new Set(list.map(t=>t.id));
+    snap();S.tracks=S.tracks.map(t=>({...t,on:ids.has(t.id)}));render();
+  }
+  function filterLayers(){
+    const source=$('#sourceFilter'),prev=source.value,kind=$('#geometry').value,q=$('#findLayer').value.trim().toLowerCase();
+    const groups=new Map();
+    for(const t of S.tracks){
+      const name=sourceName(t);
+      if(!groups.has(name))groups.set(name,[]);
+      groups.get(name).push(t);
+    }
+    const sources=new Set(groups.keys());
+    $('#sources').replaceChildren();
+    $('#groups').hidden=sources.size<2;
+    if($('#groups').open)for(const [name,items] of groups){
+      const n=items.filter(t=>t.on).length;
+      const box=el('input',{type:'checkbox',checked:n===items.length,indeterminate:n>0&&n<items.length});
+      box.onchange=()=>{
+        if(pen||cutting||task){renderTracks();return;}
+        snap();S.tracks=S.tracks.map(t=>sourceName(t)===name?{...t,on:box.checked}:t);render();
+      };
+      $('#sources').append(el('label',{},box,el('span',{textContent:name+' ('+n+'/'+items.length+')'})));
+    }
+    source.replaceChildren(new Option('All sources',''));
+    for(const s of sources)source.add(new Option(s,s));
+    if(sources.has(prev))source.value=prev;
+    const matches=S.tracks.filter(t=>(!source.value||sourceName(t)===source.value)&&
+      (!kind||kind===(t.closed?'poly':'line'))&&t.name.toLowerCase().includes(q));
+    $('#manager').hidden=!S.tracks.length;
+    $('#layerCount').textContent=matches.length+' of '+S.tracks.length+' listed · '+S.tracks.filter(t=>t.on).length+' checked';
+    $('#onlyMatches').disabled=$('#zoomMatches').disabled=!matches.length;
+    $('#onlyMatches').onclick=()=>isolate(matches);
+    $('#zoomMatches').onclick=()=>fit(matches.map(t=>t.pts));
+    return matches;
+  }
+  $('#groups').ontoggle=renderTracks;
+  for(const name of ['geometry','findLayer','sourceFilter'])$('#'+name).oninput=()=>{trackLimit=100;renderTracks();};
+
   function renderTracks() {
     const box = $('#tracks'); box.textContent = '';
     if (!S.tracks.length) box.append(el('p', { className: 'none', textContent: 'Imported tracks and boundaries appear here.' }));
-    for (const t of S.tracks.slice(0,trackLimit)) {
+    const filtered=filterLayers();
+    for (const t of filtered.slice(0,trackLimit)) {
       const c = el('input', { type: 'checkbox', name: 'include', checked: t.on }); c.setAttribute('aria-label', `Include ${t.name}`);
       c.onchange = () => { snap(); S.tracks = S.tracks.map(x => x.id === t.id ? { ...x, on: c.checked } : x); render(); const n = $(`[data-id="${t.id}"] input`); if (n) n.focus({ preventScroll: true }); };
       const v = m(t), bad = wants(t) && issue(t);
       const sub = t.held || (bad ? 'Kept open: '+issue(t) : shut(t) ? `${virtual(t) ? 'Closed with a straight line' : 'Boundary'}, ${fd(v.len)} around${t.holes.length ? `, ${plural(t.holes.length, 'enclave')} removed` : ''}` : `Open path, ${t.pts.length.toLocaleString('en-IN')} points`);
       box.append(row('tracks', t, shut(t) ? fa(v.area) : fd(v.len), sub, t.held || bad, el('label', { className: 'tick' }, c)));
     }
-    more(box,S.tracks.length,trackLimit,()=>{trackLimit+=100;renderTracks();});
+    more(box,filtered.length,trackLimit,()=>{trackLimit+=100;renderTracks();});
     $('#trackbar').hidden = !S.tracks.length; const any = S.tracks.some(t => t.on); $('#all').textContent = any ? 'Select none' : 'Select all'; $('#rmsel').disabled = !any;
     $('#join').disabled = !S.tracks.some(t => t.on && !t.closed);
   }
@@ -553,9 +621,9 @@ window.gavStartup=(async function () {
     Object.assign(S,data,{project:name});
     if(pin){pin.remove();pin=null;}
     past.length=timeline.future.length=0;
-    openRow=null;picked.clear();dismissed=false;
+    resetFilters();neatSoon();openRow=null;picked.clear();dismissed=false;
     $('#importDetails').textContent='';$('#importWarnings').hidden=true;
-    for(const k of ['merge','close','names','labels'])$('#'+k).checked=S.set[k];
+    for(const k of ['merge','close','names','labels','grid'])$('#'+k).checked=S.set[k];
     for(const k of ['ua','ud','tol'])$('#'+k).value=S.set[k];
     for(const i of $$('#methods input'))i.checked=i.value===S.set.method;
     setLayer(S.set.layer);tab(TABS.includes(S.set.tab)?S.set.tab:'tracks',true);
@@ -598,12 +666,13 @@ window.gavStartup=(async function () {
     q={...q,method:S.set.method,close:S.set.close,tol:S.set.tol,merge:S.set.merge};
     let worker;
     if(!local&&window.Worker){
-      try{worker=new Worker(new URL('js/worker.js?v=web-17.3',document.baseURI));}catch{}
+      try{worker=new Worker(new URL('js/worker.js?v=web-18',document.baseURI));}catch{}
     }
     if(!worker){
       $('#operation').textContent='Local processing · cancel between steps';
       await new Promise(ok=>setTimeout(ok,40));
       if(signal.aborted)throw aborted();
+      if(q.kind==='survey')return q.op==='buffer'?Survey.buffer(q.a,q.value):Survey.parcel(q.a,q.value,q.side,q.method);
       if(q.kind==='overlay')return q.op==='split'?Layers.split(q.a,q.p,q.q):Layers.clip(q.a,q.b,q.op);
       if(q.kind==='coverage')return {stats:G.coverage(q.tracks,q.method)};
       const result=q.kind==='join'?G.join(q.tracks,q.tol,true):q.kind==='backup'?Work.parse(await q.file.text()):
@@ -696,7 +765,7 @@ window.gavStartup=(async function () {
       got.forEach(([r,name])=>add(r,name,next));
       await analyze(next.tracks,signal);
       if(signal.aborted)throw aborted();
-      snap();Object.assign(S,next);render(); fit(got.flatMap(([r]) => r.tracks.map(t => t.pts).concat([r.points.map(w => w.p)]))); }
+      resetFilters();snap();Object.assign(S,next);render(); fit(got.flatMap(([r]) => r.tracks.map(t => t.pts).concat([r.points.map(w => w.p)]))); }
     const nt = got.reduce((a, [r]) => a + r.tracks.length, 0), np = got.reduce((a, [r]) => a + r.points.length, 0);
     const ok = `Imported ${[nt && plural(nt, 'track'), np && plural(np, 'point')].filter(Boolean).join(' and ')}`;
     toast(fail.length ? (got.length ? ok + '. ' : '') + fail.join(' ') : ok, got.length > 0);
@@ -766,7 +835,7 @@ window.gavStartup=(async function () {
     const say = [r.closed && `Closed ${plural(r.closed, 'boundary', 'boundaries')}`, r.joined && `Joined ${plural(r.joined, 'longer open path')}`, r.held && `${plural(r.held, 'path')} left open`].filter(Boolean).join('. ');
     toast(say + '.' + (r.crossed ? ' Invalid boundaries were left open.' : ''), true);
   };
-  for (const k of ['merge', 'close', 'names', 'labels']) { const i = $('#' + k); i.checked = S.set[k]; i.onchange = () => { S.set[k] = i.checked; render(); }; }
+  for (const k of ['merge', 'close', 'names', 'labels', 'grid']) { const i = $('#' + k); i.checked = S.set[k]; i.onchange = () => { S.set[k] = i.checked; render();neatSoon(); }; }
   $('#tol').value = S.set.tol;
   // Units only change the numbers on screen, so skip the map redraw.
   for (const [id, src] of [['ua', G.AREA], ['ud', G.DIST]]) { const s = $('#' + id); for (const k in src) s.append(el('option', { value: k, textContent: src[k][1], title: src[k][0] })); s.value = S.set[id]; s.onchange = () => { S.set[id] = s.value; renderRead(); renderLists(); renderExport(); if(S.set.labels)draw();save(); }; }
@@ -835,8 +904,7 @@ window.gavStartup=(async function () {
     else if (!n) s = 'Tap the map to place the first point.';
     else if (poly) { if (n < 3) s = `${plural(n, 'point')}. A polygon needs at least 3.`; else if(G.validatePolygon(pen.pts)) s=G.validatePolygon(pen.pts); else { const v = ms(true); s = `${plural(n, 'point')}, ${fa(v.area)}, ${fd(v.len)} around`; } }
     else s = n < 2 ? '1 point. Tap again to continue the line.' : `${plural(n, 'point')}, ${fd(ms(false).len)}`;
-    if(watch!==null)s='● Recording · '+plural(n,'fix','fixes')+' · '+(pen.accuracy!==undefined?'±'+pen.accuracy+' m':'Waiting for GPS')+(n>1?' · '+fd(ms(false).len):'')+(pen.accuracy>50?' · Low accuracy, fix skipped':'');
-    $('#drawmsg').textContent = s; $('.seg').hidden = edit||watch!==null;
+    $('#drawmsg').textContent = s; $('.seg').hidden = edit;
     for (const [id, on] of [['#mtrack', pen.mode === 'track'], ['#mpoly', poly], ['#dtrack', pen.mode === 'track'], ['#dpoly', poly]]) $(id).setAttribute('aria-pressed', on);
     $('#dundo').textContent = edit ? 'Undo edit' : 'Undo point';
     $('#dundo').disabled = edit ? !pen.log.length : !n;
@@ -867,11 +935,11 @@ window.gavStartup=(async function () {
     if (poly && pts.length > 2) L.polygon(pts, { stroke: false, fillColor: BLUE, fillOpacity: .18, interactive: false }).addTo(sketch);
     L.polyline(path, { color: '#fff', weight: 7, opacity: .9, interactive: false }).addTo(sketch);
     L.polyline(path, { color: BLUE, weight: 3.5, interactive: false }).addTo(sketch);
-    pts.forEach((p, i) => (!pen.gps||i===pts.length-1||i%Math.max(1,Math.ceil(pts.length/200))===0)&&L.circleMarker(p, { radius: poly && i === 0 ? 8 : 5, color: BLUE, weight: 2.5, fillColor: '#fff', fillOpacity: 1, interactive: false }).addTo(sketch));
+    pts.forEach((p, i) => (i===pts.length-1||i%Math.max(1,Math.ceil(pts.length/200))===0)&&L.circleMarker(p, { radius: poly && i === 0 ? 8 : 5, color: BLUE, weight: 2.5, fillColor: '#fff', fillOpacity: 1, interactive: false }).addTo(sketch));
     rubber.addTo(sketch); penBar();
   }
   function penStart(mode, t) {
-    if(cutting||watch!==null)return toast('Finish the active operation first.');
+    if(cutting)return toast('Finish the active operation first.');
     if (pen) {
       if (pen.mode === 'edit' || mode === 'edit') return toast('Finish or cancel the current edit first.');
       pen.mode = mode; return penRender(); // switching between track and polygon keeps the points
@@ -885,7 +953,7 @@ window.gavStartup=(async function () {
     penRender();
   }
   function penStop() {
-    if (!pen) return; stopGPS();gestureEnd(false); const up = pen.up; pen = null;buttons();save();
+    if (!pen) return; gestureEnd(false); const up = pen.up; pen = null;buttons();save();
     sketch.clearLayers(); rubber.setLatLngs([]); map.doubleClickZoom.enable(); $('#map').classList.remove('drawing'); $('#drawbar').hidden = true;
     ['#dtrack', '#dpoly'].forEach(s => $(s).setAttribute('aria-pressed', 'false'));
     showEmpty(); draw();
@@ -936,18 +1004,18 @@ window.gavStartup=(async function () {
       const what = editSummary();
       snap();
       S.points=S.points.map(w=>pen.positions.has(w.id)?{...w,p:pen.positions.get(w.id).slice()}:w);
-      S.tracks = S.tracks.map(t => t.id === id ? { ...t, pts:t.closed?G.ring(pts):pts, links:[] } : t); penStop(); render();
+      S.tracks = S.tracks.map(t => t.id === id ? { ...t, elevations:undefined, pts:t.closed?G.ring(pts):pts, links:[] } : t); penStop(); render();
       return toast(`Edited the track: ${what}`, true);
     }
     if (pts.length < (poly ? 3 : 2)) return toast(poly ? 'A polygon needs at least 3 points.' : 'A track needs at least 2 points.');
     if(poly && G.validatePolygon(pts)) return toast(G.validatePolygon(pts));
-    const base = poly ? 'Drawn polygon' : pen.gps?'GPS track':'Drawn track', name = `${base} ${nextNum(base)}`;
+    const base = poly ? 'Drawn polygon' : 'Drawn track', name = `${base} ${nextNum(base)}`;
     snap(); S.tracks = S.tracks.concat([{ id: seq++, name, src: '', on: true, held: null, closed: poly, holes: [], pts:poly?G.ring(pts):pts }]);
     penStop(); tab('tracks', true); render(); toast(`Added ${name}`, true);
   }
-  map.on('click', e => { if(cutting)return cutPoint(e);if(watch!==null)return;if (!pen) return; if (pen.mode === 'edit') return; const p = e.latlng.wrap(); pen.future.length=0;pen.pts.push([p.lat, p.lng]); penRender(); });
+  map.on('click', e => { if(cutting)return cutPoint(e);if (!pen) return; if (pen.mode === 'edit') return; const p = e.latlng.wrap(); pen.future.length=0;pen.pts.push([p.lat, p.lng]); penRender(); });
   // Rubber band from the last point to the pointer (mouse only; touch has no hover).
-  map.on('mousemove', e => { if (watch===null && pen && pen.mode !== 'edit' && pen.pts.length) rubber.setLatLngs([pen.pts[pen.pts.length - 1], e.latlng]); });
+  map.on('mousemove', e => { if (pen && pen.mode !== 'edit' && pen.pts.length) rubber.setLatLngs([pen.pts[pen.pts.length - 1], e.latlng]); });
   map.on('mouseout', () => rubber.setLatLngs([]));
   // After a pan or zoom, the set of dots that fit on screen changes.
   map.on('moveend', () => { if (pen && pen.mode === 'edit' && !(gesture && gesture.active)) penRender(); });
@@ -1047,7 +1115,7 @@ window.gavStartup=(async function () {
     if(pen) throw Error('Finish or cancel drawing before exporting');
     G.assertValid(tr);
     if(t.error && ['pdf','png'].includes(id)) throw Error(t.error);
-    const d = () => ({ title: name, orientation:$('#orientation').value,author:$('#author').value.trim(),note:$('#surveyNote').value.trim(),labels:$('#pdfLabels').checked, multi:t.b.length>1, overlap:fa(t.overlap), gross:fa(t.gross), points: S.points, names: S.set.names, area: fa(t.area), perim: fd(t.perim), openLen: t.o.length ? fd(t.open) : '', method: G.METHODS[S.set.method].name, date: new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }), tracks: tr.map(x => ({ ...x, virtual: virtual(x), value: shut(x)?fa(m(x).area):fd(m(x).len) })) });
+    const d = () => ({ title: name, paper:$('#paper').value,scale:$('#mapScale').value,orientation:$('#orientation').value,author:$('#author').value.trim(),note:$('#surveyNote').value.trim(),labels:$('#pdfLabels').checked, multi:t.b.length>1, overlap:fa(t.overlap), gross:fa(t.gross), points: S.points, names: S.set.names, area: fa(t.area), perim: fd(t.perim), openLen: t.o.length ? fd(t.open) : '', method: G.METHODS[S.set.method].name, date: new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }), tracks: tr.map(x => ({ ...x, virtual: virtual(x), value: shut(x)?fa(m(x).area):fd(m(x).len) })) });
     let data, ext = id, type, note = '';
     if (id === 'pdf') { data = await Sheet.sketch(d()); type = 'application/pdf'; }
     else if (id === 'png') {
@@ -1103,7 +1171,7 @@ window.gavStartup=(async function () {
   const d=restored?.drawing;
   if(d&&Array.isArray(d.pts)&&d.pts.every(G.coordOK)&&['edit','polygon','track'].includes(d.mode)&&
      (d.mode!=='edit'||(S.tracks[d.index]&&Array.isArray(d.log)&&d.pts.length>=2))){
-    penStart(d.mode,S.tracks[d.index]);pen.gps=d.gps===true;pen.pts=d.pts;pen.log=d.log||[];penRender();toast('Recovered unfinished drawing');
+    penStart(d.mode,S.tracks[d.index]);pen.pts=d.pts;pen.log=d.log||[];penRender();toast('Recovered unfinished drawing');
   }else if(restored&&(S.tracks.length||S.points.length))toast('Recovered working map');
-  window.gavStarted='web-17.3';
+  window.gavStarted='web-18';
 })();

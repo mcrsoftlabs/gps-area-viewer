@@ -356,7 +356,7 @@
       const pts = [];
       for (const { t, rev } of chain) for (const p of rev ? t.pts.slice().reverse() : t.pts) if (!pts.length || !same(pts[pts.length - 1], p)) pts.push(p);
       const f = chain[0].t, names = [...new Set(chain.map(c => c.t.name))];
-      return { ...f, src:[...new Set(chain.map(c=>c.t.src).filter(Boolean))].join(" · "), links:chain.flatMap(c=>c.t.links||[]), name: names.length > 3 ? `${names[0]} + ${names.length - 1} more` : names.join(' + '), pts: closed ? ring(pts) : pts, holes: [], closed, held };
+      return { ...f, elevations:undefined, src:[...new Set(chain.map(c=>c.t.src).filter(Boolean))].join(" · "), links:chain.flatMap(c=>c.t.links||[]), name: names.length > 3 ? `${names[0]} + ${names.length - 1} more` : names.join(' + '), pts: closed ? ring(pts) : pts, holes: [], closed, held };
     };
     const order=new Map(tracks.map((t,i)=>[t,i]));
     const place = (chain, t) => { const first = chain.reduce((q,c)=>order.get(c.t)<order.get(q)?c.t:q,chain[0].t); chain.forEach(c => gone.add(c.t)); out.set(first, { ...t, id: first.id }); };
@@ -484,5 +484,5 @@
     }
     return best;
   }
-  root.Geo = { segmentHit, vertexLinks, editLinks, doubleHit, release:'web-17.3', endCrossing, coverage, coordOK, validatePolygon, assertValid, METHODS, AREA, DIST, tm, utm43, inZone43, dist, ring, measure, measureTrack, selfIntersects, join, parseCoord, dmsParts, dms, bounds };
+  root.Geo = { segmentHit, vertexLinks, editLinks, doubleHit, release:'web-18', endCrossing, coverage, coordOK, validatePolygon, assertValid, METHODS, AREA, DIST, tm, utm43, inZone43, dist, ring, measure, measureTrack, selfIntersects, join, parseCoord, dmsParts, dms, bounds };
 })(typeof window !== 'undefined' ? window : globalThis);

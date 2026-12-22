@@ -3,6 +3,8 @@
   'use strict';
   const Geo = root.Geo, Zip = () => root.JSZip;
   
+  const heights=new WeakMap();
+  function elevated(p,h){if(Number.isFinite(h)&&Math.abs(h)<1e6) heights.set(p,h);return p;}
   const closedLine = p => p.length > 3 && p[0][0] === p[p.length - 1][0] && p[0][1] === p[p.length - 1][1];
   const all = (el, tag) => [...el.getElementsByTagNameNS('*', tag)];
   const child = (el, tag) => [...el.children].find(c => c.localName === tag);
@@ -84,7 +86,7 @@
   }
   function gpx(doc, merge) {
     const out = { tracks: [], points: [], warnings:[] };
-    const pt = e => [num(e.getAttribute('lat')), num(e.getAttribute('lon'))];
+    const pt = e => elevated([num(e.getAttribute('lat')), num(e.getAttribute('lon'))],num(text(e,'ele')));
     all(doc, 'wpt').forEach((w, i) => { const p = checked(pt(w)); out.points.push({ name: text(w, 'name') || `Point ${i + 1}`, p }); });
     all(doc, 'trk').forEach((t, i) => segs(out, text(t, 'name') || `Track ${i + 1}`, all(t, 'trkseg').map(s => all(s, 'trkpt').map(pt)), merge));
     all(doc, 'rte').forEach((t, i) => segs(out, text(t, 'name') || `Route ${i + 1}`, [all(t, 'rtept').map(pt)], merge));
@@ -92,7 +94,7 @@
   }
   function kml(doc, merge) {
     const out = { tracks: [], points: [] };
-    const coords = el => { const c = all(el, 'coordinates')[0]; return c ? c.textContent.trim().replace(/\s*,\s*/g, ',').split(/\s+/).map(s => { const v = s.split(','); if(v.length<2 || v.length>3) throw Error('Malformed coordinate tuple'); return [num(v[1]), num(v[0])]; }).map(checked) : []; };
+    const coords = el => { const c = all(el, 'coordinates')[0]; return c ? c.textContent.trim().replace(/\s*,\s*/g, ',').split(/\s+/).map(s => { const v = s.split(','); if(v.length<2 || v.length>3) throw Error('Malformed coordinate tuple'); return elevated([num(v[1]), num(v[0])],num(v[2])); }).map(checked) : []; };
     all(doc, 'Placemark').forEach((pm, i) => {
       const name = text(pm, 'name') || `Placemark ${i + 1}`, polys = all(pm, 'Polygon');
       polys.forEach((g, j) => {
@@ -103,7 +105,7 @@
       });
       all(pm, 'LinearRing').filter(r => !/BoundaryIs$/.test(r.parentNode.localName)).forEach(r => { const pts = Geo.ring(coords(r)); if(pts.length<3) throw Error(name+': invalid boundary');
         out.tracks.push({ name, pts, holes: [], closed: true }); });
-      const gx = all(pm, 'Track').map(t => all(t, 'coord').map(c => { const v = c.textContent.trim().split(/\s+/); return [num(v[1]), num(v[0])]; }));
+      const gx = all(pm, 'Track').map(t => all(t, 'coord').map(c => { const v = c.textContent.trim().split(/\s+/); return elevated([num(v[1]), num(v[0])],num(v[2])); }));
       segs(out, name, all(pm, 'LineString').map(coords).concat(gx), merge);
       all(pm, 'Point').forEach(g => { const values=coords(g); if(values.length!==1) throw Error('Expected a single coordinate'); const p = checked(values[0]); if (p) out.points.push({ name, p }); });
     });
@@ -131,7 +133,7 @@
         return decoder.decode(b.subarray(from,i-1));
       }
       const point=()=>checked([int()*180/2147483648,int()*180/2147483648]);
-      function optional(n){const flag=byte();if(flag===1) take(n);else if(flag!==0) throw Error('unknown field flag');}
+      function optional(n){const flag=byte();if(flag===1){const at=take(n);if(n===8)return view.getFloat64(at,true);}else if(flag!==0) throw Error('unknown field flag');}
       function bounds(){if(byte()===0) for(let j=0;j<2;j++){take(8);optional(8);}}
       return {byte,int,count,text,point,optional,bounds,take,offset:()=>i};
     }
@@ -147,8 +149,8 @@
       const name=c.text()||'Track'; c.take(5);
       const n=c.count(12),pts=[];
       for(let j=0;j<n;j++){
-        pts.push(c.point());
-        for(const bytes of [8,4,8,8]) c.optional(bytes);
+        pts.push(elevated(c.point(),c.optional(8)));
+        for(const bytes of [4,8,8]) c.optional(bytes);
       }
       segs(out,name,[pts],options);
     }
@@ -231,6 +233,10 @@
     }
     if (!r.tracks.length && !r.points.length) throw new Error('No tracks, boundaries or points were found in it.');
     Geo.assertValid(r.tracks);
+    for(const t of r.tracks){
+      const h=t.pts.map(p=>heights.get(p)??null);
+      if(h.some(Number.isFinite))t.elevations=h;
+    }
     r.skipped=merge.skipped;
     r.links=merge.links;
     return r;
@@ -241,13 +247,14 @@
     Geo.assertValid(tracks);
     // toFixed then trim zeros: String(+x) would turn tiny values such as 1e-7 into exponent notation, which KML readers reject.
     const f = x => x.toFixed(8).replace(/\.?0+$/, '').replace(/^-0$/, '0');
-    const c = p => `${f(p[1])},${f(p[0])},0`, rg = r => `<LinearRing><coordinates>${r.concat([r[0]]).map(c).join(' ')}</coordinates></LinearRing>`;
+    const c = (p,h) => `${f(p[1])},${f(p[0])}${Number.isFinite(h)?','+f(h):''}`;
+    const rg = (r,heights) => `<LinearRing><coordinates>${r.concat([r[0]]).map((p,i)=>c(p,heights?.[i%r.length])).join(' ')}</coordinates></LinearRing>`;
     return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${esc(title)}</name>
 <Style id="b"><LineStyle><color>ff6a00d6</color><width>3</width></LineStyle><PolyStyle><color>336a00d6</color></PolyStyle></Style>
 <Style id="o"><LineStyle><color>ff00d4ff</color><width>3</width></LineStyle></Style>
 ${tracks.map(t => `<Placemark><name>${esc(t.name)}</name><styleUrl>#${t.closed ? 'b' : 'o'}</styleUrl>${t.closed
-      ? `<Polygon><tessellate>1</tessellate><outerBoundaryIs>${rg(Geo.ring(t.pts))}</outerBoundaryIs>${(t.holes || []).map(h => `<innerBoundaryIs>${rg(Geo.ring(h))}</innerBoundaryIs>`).join('')}</Polygon>`
-      : `<LineString><tessellate>1</tessellate><coordinates>${t.pts.map(c).join(' ')}</coordinates></LineString>`}</Placemark>`).join('\n')}
+      ? `<Polygon><tessellate>1</tessellate><outerBoundaryIs>${rg(Geo.ring(t.pts),t.elevations)}</outerBoundaryIs>${(t.holes || []).map(h => `<innerBoundaryIs>${rg(Geo.ring(h))}</innerBoundaryIs>`).join('')}</Polygon>`
+      : `<LineString><tessellate>1</tessellate><coordinates>${t.pts.map((p,i)=>c(p,t.elevations?.[i])).join(' ')}</coordinates></LineString>`}</Placemark>`).join('\n')}
 ${points.map(w => `<Placemark><name>${esc(w.name)}</name><Point><coordinates>${c(w.p)}</coordinates></Point></Placemark>`).join('\n')}
 </Document></kml>`;
   }
@@ -308,11 +315,12 @@ ${points.map(w => `<Placemark><name>${esc(w.name)}</name><Point><coordinates>${c
   }
   /* A one-page A4 PDF around a JPEG. Drawing the sheet as an image keeps Malayalam
      and other scripts correct without embedding fonts. */
-  function toPDF(jpeg, w, h, landscape, title) {
+  function toPDF(jpeg, w, h, landscape, title, paper='A4') {
     const e = new TextEncoder(), parts = [], at = []; let len = 0;
     const put = x => { const u = typeof x === 'string' ? e.encode(x) : x; parts.push(u); len += u.length; };
     const obj = (i, f) => { at[i] = len; put(`${i} 0 obj\n`); f(); put('\nendobj\n'); };
-    const [W, H] = landscape ? [841.89, 595.28] : [595.28, 841.89], c = `q ${W} 0 0 ${H} 0 0 cm /I Do Q`;
+    const page=paper==='A3'?[841.89,1190.55]:[595.28,841.89];
+    const [W, H] = landscape ? page.reverse() : page, c = `q ${W} 0 0 ${H} 0 0 cm /I Do Q`;
     const hex = 'FEFF' + [...Array(title.length).keys()].map(i => title.charCodeAt(i).toString(16).padStart(4, '0')).join('');
     put('%PDF-1.4\n');
     obj(1, () => put('<</Type/Catalog/Pages 2 0 R>>'));
@@ -326,5 +334,5 @@ ${points.map(w => `<Placemark><name>${esc(w.name)}</name><Point><coordinates>${c
     const out = new Uint8Array(len); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; }
     return out;
   }
-  root.IO = { release:'web-17.3', MAX, extract, read, gdb, toKML, toKMZ, toSHP, toPDF };
+  root.IO = { release:'web-18', MAX, extract, read, gdb, toKML, toKMZ, toSHP, toPDF };
 })(typeof window !== 'undefined' ? window : globalThis);
