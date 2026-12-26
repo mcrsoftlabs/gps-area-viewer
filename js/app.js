@@ -1,9 +1,9 @@
 window.gavStartup=(async function () {
   'use strict';
-  if(window.gavReady!=='web-18.6'){
+  if(window.gavReady!=='web-18.7'){
     const notice=document.createElement('p');
     notice.style.cssText='position:fixed;inset:0;z-index:5000;padding:8%;background:white;color:#12392e';
-    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v18.6.';
+    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v18.7.';
     document.body.append(notice);
     if('serviceWorker' in navigator && location.protocol!=='file:')
       navigator.serviceWorker.register(new URL('../sw.js',document.currentScript.src).href,{updateViaCache:'none'}).catch(console.warn);
@@ -663,7 +663,7 @@ window.gavStartup=(async function () {
     q={...q,method:S.set.method,close:S.set.close,tol:S.set.tol,merge:S.set.merge};
     let worker;
     if(!local&&window.Worker){
-      try{worker=new Worker(new URL('js/worker.js?v=web-18.6',document.baseURI));}catch{}
+      try{worker=new Worker(new URL('js/worker.js?v=web-18.7',document.baseURI));}catch{}
     }
     if(!worker){
       $('#operation').textContent='Local processing · cancel between steps';
@@ -1154,7 +1154,7 @@ window.gavStartup=(async function () {
     toast(`Saved ${f.name}${note}${hint}`);
   }
   /* ---------- Panel, tabs, theme ---------- */
-  const panel = $('#panel'), body = $('#body'), TABS = ['tracks', 'measure', 'points', 'export'];
+  const panel = $('#panel'), body = $('#body'), TABS = ['tracks', 'draw', 'air', 'measure', 'points', 'export'];
   // Open height of the bottom sheet. Browsers without dvh get the vh version.
   const OPEN_H = window.CSS && CSS.supports && CSS.supports('height', '1dvh') ? 'clamp(150px,100dvh - 400px,34dvh)' : 'clamp(150px,100vh - 400px,34vh)';
   const height = h => { panel.style.setProperty('--h', typeof h === 'number' ? h + 'px' : h); const up = h !== 0; body.inert = !up && small.matches; $('#grip').setAttribute('aria-expanded', up); };
@@ -1190,5 +1190,5 @@ window.gavStartup=(async function () {
      (d.mode!=='edit'||(S.tracks[d.index]&&Array.isArray(d.log)&&d.pts.length>=2))){
     penStart(d.mode,S.tracks[d.index]);pen.pts=d.pts;pen.log=d.log||[];penRender();toast('Recovered unfinished drawing');
   }else if(restored&&(S.tracks.length||S.points.length))toast('Recovered working map');
-  window.gavStarted='web-18.6';
+  window.gavStarted='web-18.7';
 })();

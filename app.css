@@ -292,7 +292,7 @@ header .hbar :is(.main,.btn){min-height:34px;padding:5px 12px;font-size:14px}
  #read #perim{font-size:19px}
 }
 
-/* Web v18.6: compact readout and Google Earth-style air-distance ruler. */
+/* Web v18.7: compact readout and Google Earth-style air-distance ruler. */
 #read{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:end;gap:6px 10px}
 #read .fig{max-width:none;min-width:0}
 #read .fig>div{flex-wrap:nowrap;min-width:0}
@@ -323,7 +323,7 @@ header .hbar :is(.main,.btn){min-height:34px;padding:5px 12px;font-size:14px}
 }
 .air-icon-wrap{background:transparent;border:0}
 
-/* web-18.6: six-tool navigation stays on one horizontally scrollable row */
+/* web-18.7: six-tool navigation stays on one horizontally scrollable row */
 [role=tablist].tool-tabs{display:flex;flex-wrap:nowrap;justify-content:flex-start;gap:0;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch;scrollbar-width:thin;touch-action:pan-x;white-space:nowrap}
 [role=tablist].tool-tabs button{flex:0 0 auto;min-width:82px;padding:7px 10px;white-space:nowrap}
 [role=tablist].tool-tabs button[aria-controls="p-air"]{min-width:112px}

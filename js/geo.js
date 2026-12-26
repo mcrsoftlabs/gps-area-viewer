@@ -484,5 +484,5 @@
     }
     return best;
   }
-  root.Geo = { segmentHit, vertexLinks, editLinks, doubleHit, release:'web-18.6', endCrossing, coverage, coordOK, validatePolygon, assertValid, METHODS, AREA, DIST, tm, utm43, inZone43, dist, ring, measure, measureTrack, selfIntersects, join, parseCoord, dmsParts, dms, bounds };
+  root.Geo = { segmentHit, vertexLinks, editLinks, doubleHit, release:'web-18.7', endCrossing, coverage, coordOK, validatePolygon, assertValid, METHODS, AREA, DIST, tm, utm43, inZone43, dist, ring, measure, measureTrack, selfIntersects, join, parseCoord, dmsParts, dms, bounds };
 })(typeof window !== 'undefined' ? window : globalThis);
