@@ -1,14 +1,14 @@
 (async()=>{
-  if(window.gavReady!=='web-18.4'){
+  if(window.gavReady!=='web-18.6'){
     const notice=document.createElement('p');
     notice.style.cssText='position:fixed;inset:0;z-index:5000;padding:8%;background:white;color:#12392e';
-    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v18.4.';
+    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v18.6.';
     document.body.append(notice);
     if('serviceWorker' in navigator && location.protocol!=='file:')
       navigator.serviceWorker.register(new URL('../sw.js',document.currentScript.src).href,{updateViaCache:'none'}).catch(console.warn);
     return;
   }
-  window.gavStarted='web-18.4';
+  window.gavStarted='web-18.6';
   const tests=[],test=(name,run)=>tests.push({name,run});
   const check=v=>{if(!v) throw Error('Assertion failed');};
   const near=(v,w,t=.01)=>check(Math.abs(v-w)<t);
@@ -150,7 +150,7 @@
   }
   if(typeof Worker!=='undefined'&&location.protocol!=='file:'){
     const runWorker=q=>new Promise((ok,no)=>{
-      const w=new Worker('../js/worker.js?v=web-18.4');
+      const w=new Worker('../js/worker.js?v=web-18.6');
       const timeout=setTimeout(()=>finish(Error('Worker timeout')),15000);
       function finish(e,result){clearTimeout(timeout);w.terminate();if(e)no(e);else ok(result);}
       w.onerror=e=>finish(Error(e.message));

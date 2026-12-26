@@ -1,9 +1,9 @@
 window.gavStartup=(async function () {
   'use strict';
-  if(window.gavReady!=='web-18.4'){
+  if(window.gavReady!=='web-18.6'){
     const notice=document.createElement('p');
     notice.style.cssText='position:fixed;inset:0;z-index:5000;padding:8%;background:white;color:#12392e';
-    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v18.4.';
+    notice.textContent='Outdated page. Reload with Ctrl + Shift + R to open Web v18.6.';
     document.body.append(notice);
     if('serviceWorker' in navigator && location.protocol!=='file:')
       navigator.serviceWorker.register(new URL('../sw.js',document.currentScript.src).href,{updateViaCache:'none'}).catch(console.warn);
@@ -115,16 +115,27 @@ window.gavStartup=(async function () {
   const flush=()=>{writeView();saveNow();};
   addEventListener('pagehide',flush);
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flush();});
-  const current=()=>({tracks:S.tracks,points:S.points,title:S.title,project:S.project});
+  // Air ruler has its own short history so Undo/Redo can edit A and B without changing map data.
+  let air = { enabled:false, a:null, b:null, preview:null }, airPast=[], airFuture=[];
+  const airData=()=>({enabled:air.enabled,a:air.a?.slice()||null,b:air.b?.slice()||null});
+  const current=()=>({tracks:S.tracks,points:S.points,title:S.title,project:S.project,air:airData()});
   function snap(){timeline.push(current());$('#redo').disabled=true;}
+  function restoreAir(v){air={enabled:!!v?.enabled,a:v?.a?.slice()||null,b:v?.b?.slice()||null,preview:null};renderAir();updateAirControls();}
+  function airUndo(redo=false){
+    const from=redo?airFuture:airPast,to=redo?airPast:airFuture;
+    if(!from.length)return false;
+    to.push(airData()); const v=from.pop(); restoreAir(v); buttons(); toast(redo?'Ruler point restored':'Ruler point undone'); return true;
+  }
   function undo(redo=false){
     if(pen)return redo?penRedo():penUndo();
+    if(air.enabled && (redo?airFuture.length:airPast.length)){airUndo(redo);return;}
     const p=timeline.step(current(),redo);
-    if(p){Object.assign(S,p);render();toast(redo?'Redone':'Undone');}
+    if(p){Object.assign(S,p);if(p.air)restoreAir(p.air);render();toast(redo?'Redone':'Undone');}
   }
   function buttons(){
-    $('#undo').disabled=pen?!(pen.mode==='edit'?pen.log.length:pen.pts.length):!past.length;
-    $('#redo').disabled=!(pen?pen.future:timeline.future).length;
+    const rulerUndo=air.enabled&&airPast.length, rulerRedo=air.enabled&&airFuture.length;
+    $('#undo').disabled=pen?!(pen.mode==='edit'?pen.log.length:pen.pts.length):rulerUndo?false:!past.length;
+    $('#redo').disabled=pen?!(pen.future).length:rulerRedo?false:!timeline.future.length;
     $('#mapName').textContent=S.project||S.title||'Working map';
     $('#mapName').title=$('#mapName').textContent;
   }
@@ -203,7 +214,47 @@ window.gavStartup=(async function () {
   }
   $$('.layers button').forEach(b => b.onclick = () => setLayer(b.dataset.layer));
   if (S.view) map.setView(S.view.slice(0, 2), S.view[2]); else map.setView([10.2, 76.6], 7);
-  const shapes = L.featureGroup().addTo(map), marks = L.featureGroup().addTo(map); let pin;
+  const shapes = L.featureGroup().addTo(map), marks = L.featureGroup().addTo(map), airLayer=L.layerGroup().addTo(map); let pin, airLine=null;
+  const airIcon=label=>L.divIcon({className:'air-icon-wrap',html:`<span class="air-marker ${label==='B'?'air-marker-b':''}">${label}</span>`,iconSize:[28,28],iconAnchor:[14,14]});
+  const neatNumber=n=>Number.isInteger(n)?String(n):String(Number(n.toFixed(2)));
+  function airDistanceText(m){return m>=1000?`Distance: ${neatNumber(m/1000)} km`:`Distance: ${neatNumber(m)} m`;}
+  function updateAirLine(){
+    const end=air.b||air.preview;
+    if(!air.a||!end){if(airLine){airLayer.removeLayer(airLine);airLine=null;}return;}
+    const metres=G.dist(air.a,end),label=airDistanceText(metres),style={color:'#c4005f',weight:4,opacity:.95,dashArray:air.b?null:'7 6',interactive:false};
+    if(airLine){airLine.setLatLngs([air.a,end]);airLine.setStyle(style);if(airLine.getTooltip())airLine.setTooltipContent(label);}
+    else airLine=L.polyline([air.a,end],style).addTo(airLayer).bindTooltip(label,{permanent:true,direction:'center',className:'ruler-distance',opacity:1}).openTooltip();
+    updateAirControls();
+  }
+  function renderAir(){
+    airLayer.clearLayers();airLine=null;
+    updateAirLine();
+    for(const [label,p] of [['A',air.a],['B',air.b]])if(p){
+      const marker=L.marker(p,{icon:airIcon(label),draggable:true,keyboard:true,title:`Air distance point ${label}`}).addTo(airLayer);
+      marker.on('dragstart',()=>{marker._airBefore=airData();});
+      marker.on('drag',e=>{const q=e.target.getLatLng(),v=[q.lat,q.lng];if(label==='A')air.a=v;else air.b=v;air.preview=null;updateAirLine();});
+      marker.on('dragend',()=>{if(marker._airBefore){airPast.push(marker._airBefore);if(airPast.length>50)airPast.shift();airFuture.length=0;marker._airBefore=null;}updateAirControls();buttons();});
+      marker.on('click',e=>{if(e.originalEvent)L.DomEvent.stopPropagation(e.originalEvent);});
+    }
+    updateAirControls();
+  }
+  function updateAirControls(){
+    const n=$('#airReadout');
+    n.textContent=air.a?(air.b?airDistanceText(G.dist(air.a,air.b)):air.preview?airDistanceText(G.dist(air.a,air.preview)):'Point A selected · choose point B'):'No measurement';
+    $('#airStart').textContent=air.enabled?'Stop air distance':'Start air distance';
+    $('#airUndo').disabled=!airPast.length;
+    $('#airRemoveA').disabled=!air.a;
+    $('#airRemoveB').disabled=!air.b;
+    $('#airClear').disabled=!air.a&&!air.b;
+    $('#map').classList.toggle('air-ruler',air.enabled);
+  }
+  function rememberAir(){airPast.push(airData());if(airPast.length>50)airPast.shift();airFuture.length=0;}
+  function setAirPoint(p){
+    rememberAir();
+    if(!air.a||air.b){air.a=[p.lat,p.lng];air.b=null;}else air.b=[p.lat,p.lng];
+    air.preview=null;renderAir();buttons();
+    toast(air.b?'Air distance measured. Drag A or B to adjust.':'Point A selected. Move over the map to preview, then select point B.');
+  }
   function fit(list) {
     const b = G.bounds(list || S.tracks.map(t => t.pts).concat([S.points.map(w => w.p)]));
     if (b) map.fitBounds([[b.s, b.w], [b.n, b.e]], { paddingTopLeft: [24, Math.min(60, map.getSize().y * .14)], paddingBottomRight: [60, Math.min(34, map.getSize().y * .1)], maxZoom: 18, animate: !calm }); else if (!list) toast('Nothing to show yet. Import a file first.');
@@ -519,11 +570,11 @@ window.gavStartup=(async function () {
   // render() calls this on every change whichever tab is open, so #clear (now in the header) always follows the data.
   function renderExport() {
     $$('#formats button').forEach(b => b.disabled = !has()); if (document.activeElement !== $('#title')) $('#title').value = title();
-    $('#clear').hidden = !S.tracks.length && !S.points.length;
+    $('#clear').disabled = !S.tracks.length && !S.points.length && !air.a && !air.b;
   }
   function renderLists() { renderTracks(); renderPoints(); }
   // The empty-state card stays hidden while drawing, because it would sit over the middle of the map.
-  function showEmpty() { $('#empty').hidden = S.tracks.length + S.points.length > 0 || dismissed || !!pen; }
+  function showEmpty() { $('#empty').hidden = S.tracks.length + S.points.length > 0 || dismissed || !!pen || !!air.a; }
   function render() { renderRead(); renderLists(); renderExport(); draw(); showEmpty(); buttons(); save(); }
   let dismissed = false;
   // The x on the empty-state card. Not saved, so the card returns on the next visit. Guarded so an old index.html cannot break the script.
@@ -612,7 +663,7 @@ window.gavStartup=(async function () {
     q={...q,method:S.set.method,close:S.set.close,tol:S.set.tol,merge:S.set.merge};
     let worker;
     if(!local&&window.Worker){
-      try{worker=new Worker(new URL('js/worker.js?v=web-18.4',document.baseURI));}catch{}
+      try{worker=new Worker(new URL('js/worker.js?v=web-18.6',document.baseURI));}catch{}
     }
     if(!worker){
       $('#operation').textContent='Local processing · cancel between steps';
@@ -738,7 +789,13 @@ window.gavStartup=(async function () {
   });
   $('#all').onclick = () => { snap(); const on = !S.tracks.some(t => t.on); S.tracks = S.tracks.map(t => ({ ...t, on })); render(); };
   $('#rmsel').onclick = () => { const n = S.tracks.filter(t => t.on).length; snap(); S.tracks = S.tracks.filter(t => !t.on); render(); toast(`Removed ${plural(n, 'track')}`, true); };
-  $('#clear').onclick = () => { $('#importDetails').textContent=''; $('#importWarnings').hidden=true; if(pen) penCancel(); snap(); Object.assign(S, { tracks: [], points: [], title: '',project:'' }); if (pin) { pin.remove(); pin = null; } dismissed = false; render(); saveNow(); toast('Working map cleared', true); };
+  $('#clear').onclick = () => {
+    if(!S.tracks.length&&!S.points.length&&!air.a&&!air.b)return;
+    if(!confirm('Clear the working map, tracks, points and air-distance ruler? This can be undone.'))return;
+    $('#importDetails').textContent='';$('#importWarnings').hidden=true;if(pen)penCancel();snap();
+    Object.assign(S,{tracks:[],points:[],title:'',project:''});air={enabled:false,a:null,b:null,preview:null};airPast.length=0;airFuture.length=0;renderAir();
+    if(pin){pin.remove();pin=null;}dismissed=false;render();saveNow();toast('Working map cleared',true);
+  };
   $('#tol').onchange = e => { const v = Number(e.target.value.replace(',', '.')); if (v > 0 && v <= 5000) S.set.tol = v; else toast('Enter a gap tolerance between 0 and 5,000 metres.'); e.target.value = S.set.tol; save(); };
   $('#join').onclick = async () => {
     if(pen||task)return toast('Finish the current operation first.');
@@ -956,12 +1013,29 @@ window.gavStartup=(async function () {
     snap(); S.tracks = S.tracks.concat([{ id: seq++, name, src: '', on: true, held: null, closed: poly, holes: [], pts:poly?G.ring(pts):pts }]);
     penStop(); tab('tracks', true); render(); toast(`Added ${name}`, true);
   }
-  map.on('click', e => { if (!pen) return; if (pen.mode === 'edit') return; const p = e.latlng.wrap(); pen.future.length=0;pen.pts.push([p.lat, p.lng]); penRender(); });
-  // Rubber band from the last point to the pointer (mouse only; touch has no hover).
-  map.on('mousemove', e => { if (pen && pen.mode !== 'edit' && pen.pts.length) rubber.setLatLngs([pen.pts[pen.pts.length - 1], e.latlng]); });
-  map.on('mouseout', () => rubber.setLatLngs([]));
+  map.on('click', e => {
+    if (pen) { if (pen.mode === 'edit') return; const p = e.latlng.wrap(); pen.future.length=0;pen.pts.push([p.lat, p.lng]); penRender(); return; }
+    if(air.enabled)setAirPoint(e.latlng.wrap());
+  });
+  // Live ruler preview follows the mouse and touch pointer until point B is placed.
+  map.on('mousemove', e => {
+    if (pen && pen.mode !== 'edit' && pen.pts.length) rubber.setLatLngs([pen.pts[pen.pts.length - 1], e.latlng]);
+    if(air.enabled&&air.a&&!air.b){air.preview=[e.latlng.lat,e.latlng.lng];updateAirLine();}
+  });
+  const mapPointer=map.getContainer();
+  mapPointer.addEventListener('pointermove',e=>{
+    if(e.pointerType==='mouse'||!air.enabled||!air.a||air.b)return;
+    const r=mapPointer.getBoundingClientRect(),p=map.containerPointToLatLng([e.clientX-r.left,e.clientY-r.top]);
+    air.preview=[p.lat,p.lng];updateAirLine();
+  },{passive:true});
+  map.on('mouseout', () => { rubber.setLatLngs([]); if(air.enabled&&air.a&&!air.b){air.preview=null;updateAirLine();} });
   // After a pan or zoom, the set of dots that fit on screen changes.
   map.on('moveend', () => { if (pen && pen.mode === 'edit' && !(gesture && gesture.active)) penRender(); });
+  $('#airStart').onclick=()=>{air.enabled=!air.enabled;air.preview=null;updateAirControls();buttons();if(air.enabled)toast(air.a?'Move the pointer and select point B.':'Select point A on the map.');};
+  $('#airUndo').onclick=()=>airUndo(false);
+  $('#airRemoveA').onclick=()=>{if(!air.a)return;rememberAir();air.a=air.b?air.b:null;air.b=null;air.preview=null;renderAir();buttons();};
+  $('#airRemoveB').onclick=()=>{if(!air.b)return;rememberAir();air.b=null;air.preview=null;renderAir();buttons();};
+  $('#airClear').onclick=()=>{if(!air.a&&!air.b)return;rememberAir();air.a=air.b=air.preview=null;renderAir();buttons();toast('Air distance cleared.');};
   $('#dtrack').onclick = $('#mtrack').onclick = () => penStart('track');
   $('#dpoly').onclick = $('#mpoly').onclick = () => penStart('polygon');
   $('#dundo').onclick = penUndo; $('#dfinish').onclick = penFinish; $('#dcancel').onclick = penCancel;
@@ -1092,7 +1166,7 @@ window.gavStartup=(async function () {
   }
   TABS.forEach((t, i) => { const b = $('#t-' + t);
     b.onclick = () => { if (small.matches && S.set.tab === t && isUp()) height(0); else { if (S.set.tab !== t) body.scrollTop = 0; tab(t, true); } };
-    b.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: 3 }[e.key]; if (d) { const n = TABS[(i + d) % 4]; tab(n, true); $('#t-' + n).focus(); } }; });
+    b.onkeydown = e => { const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0; if (d) { const n = TABS[(i + d + TABS.length) % TABS.length]; tab(n, true); $('#t-' + n).focus(); } }; });
   const grip = $('#grip'); let drag = null;
   grip.onpointerdown = e => { drag = { y: e.clientY, h: body.offsetHeight, moved: false }; grip.setPointerCapture(e.pointerId); };
   grip.onpointermove = e => { if (!drag) return; const dy = drag.y - e.clientY; if (Math.abs(dy) > 5) drag.moved = true; if (drag.moved) { panel.classList.add('drag'); height(Math.max(1, Math.min(innerHeight * .62, drag.h + dy))); } };
@@ -1110,11 +1184,11 @@ window.gavStartup=(async function () {
   $('#theme').onclick = () => setTheme(true);
   $('#about').onclick = () => { const d = $('#dlg'); if (!d.open) d.showModal(); };
   setTheme(); setLayer(S.set.layer); tab(TABS.includes(S.set.tab) ? S.set.tab : 'tracks'); if (!S.tracks.length && !S.points.length && small.matches) height(0);
-  render();
+  renderAir();render();
   const d=restored?.drawing;
   if(d&&Array.isArray(d.pts)&&d.pts.every(G.coordOK)&&['edit','polygon','track'].includes(d.mode)&&
      (d.mode!=='edit'||(S.tracks[d.index]&&Array.isArray(d.log)&&d.pts.length>=2))){
     penStart(d.mode,S.tracks[d.index]);pen.pts=d.pts;pen.log=d.log||[];penRender();toast('Recovered unfinished drawing');
   }else if(restored&&(S.tracks.length||S.points.length))toast('Recovered working map');
-  window.gavStarted='web-18.4';
+  window.gavStarted='web-18.6';
 })();

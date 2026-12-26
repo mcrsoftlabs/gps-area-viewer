@@ -1,4 +1,4 @@
-// web-18.4 • Overlay local survey boundaries using a planar edge arrangement.
+// web-18.6 • Overlay local survey boundaries using a planar edge arrangement.
 (function(root){
   'use strict';
   const G=root.Geo;
@@ -137,5 +137,5 @@
     const pts=(x?a.pts.slice().reverse():a.pts).concat((y?b.pts.slice().reverse():b.pts).slice(same?1:0));
     return {pts,closed:false,holes:[],links:[...(a.links||[]),...(b.links||[]),...(same?[]:[[p,q]])]};
   }
-  root.Layers={release:'web-18.4',clip,split,divide,merge};
+  root.Layers={release:'web-18.6',clip,split,divide,merge};
 })(globalThis);

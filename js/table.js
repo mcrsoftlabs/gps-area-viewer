@@ -1,4 +1,4 @@
-// web-18.4 · first worksheet, decimal WGS84 coordinates
+// web-18.6 · first worksheet, decimal WGS84 coordinates
 (function(root){
   'use strict';
   const header=['Name','Latitude','Longitude','Type','Group','Ring','Vertex'];
@@ -104,5 +104,5 @@
       return values;
     }).filter(r=>r.some(Boolean));
   }
-  root.Table={release:'web-18.4',rows,csv,parse,convert,xlsx,read};
+  root.Table={release:'web-18.6',rows,csv,parse,convert,xlsx,read};
 })(globalThis);
